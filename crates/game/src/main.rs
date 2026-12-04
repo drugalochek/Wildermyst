@@ -42,6 +42,7 @@ fn setup_scene(
     ));
 
     let block_color = match BlockKind::Grass {
+        BlockKind::Air => Color::NONE,
         BlockKind::Grass => Color::srgb(0.28, 0.48, 0.22),
         BlockKind::Dirt => Color::srgb(0.38, 0.25, 0.15),
         BlockKind::Stone => Color::srgb(0.42, 0.44, 0.46),
