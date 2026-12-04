@@ -54,11 +54,19 @@ jobs:
         run: |
           git clone --depth 1 --branch v0.20.1 https://github.com/bevyengine/bevy.git /tmp/bevy
           cp -a /tmp/bevy/examples/mobile/android_example ./android
-      - name: Point Android activity at Wildermyst native library
+      - name: Configure Android application
         shell: bash
         run: |
           sed -i 's/bevy_mobile_example/wildermyst/g' android/app/src/main/AndroidManifest.xml
           sed -i 's/applicationId "org.bevyengine.example"/applicationId "com.wildermyst.game"/' android/app/build.gradle
+          python3 - <<'PY'
+          from pathlib import Path
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          text = manifest.read_text()
+          text = text.replace('android:icon="@mipmap/ic_launcher"', '')
+          text = text.replace('android:roundIcon="@mipmap/ic_launcher"', '')
+          manifest.write_text(text)
+          PY
       - name: Build native Android library
         run: cargo ndk -t arm64-v8a -P 31 -o android/app/src/main/jniLibs build --release -p wildermyst --lib
       - name: Build APK
