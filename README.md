@@ -18,11 +18,22 @@ engine-independent world model, voxel meshing/texture pipeline, and Bevy game.
 ## Run and test
 
 ```sh
-cargo run -p wildermyst --release
+cargo run -p wildermyst --bin wildermyst-desktop --release
 cargo test --workspace
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets
 ```
+
+## Desktop and Android builds
+
+The **Desktop and Android builds** GitHub Actions workflow builds:
+
+- Windows x86-64: `Wildermyst.exe`.
+- Android ARM64: installable debug `.apk`.
+
+Both are uploaded as workflow artifacts on pushes to `main`. Pushing a
+version tag such as `v0.1.0` also attaches both files to a GitHub Release.
+The Android project uses the Gradle template matching Bevy 0.20.1.
 
 ## Prototype controls
 

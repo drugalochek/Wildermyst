@@ -20,3 +20,22 @@ impl Plugin for WildermystPlugin {
         ));
     }
 }
+
+/// Shared entry point for desktop and Android.
+///
+/// Bevy's `bevy_main` macro supplies the platform-specific Android activity
+/// glue while keeping the game initialization in one place.
+#[bevy_main]
+pub fn main() {
+    App::new()
+        .add_plugins(DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window {
+                title: GAME_TITLE.to_owned(),
+                resolution: (1280, 720).into(),
+                ..default()
+            }),
+            ..default()
+        }))
+        .add_plugins(WildermystPlugin)
+        .run();
+}
