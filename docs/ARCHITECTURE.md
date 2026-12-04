@@ -7,7 +7,8 @@
   and deterministic coherent noise.
 - `crates/voxel_engine`: compact `BlockId` chunk storage, loaded-chunk lookup,
   neighbour-aware block meshing with ambient occlusion, mesh buffers, atlas UVs,
-  procedural prototype textures and the seed-based terrain generator.
+  procedural prototype textures, the seed-based terrain generator, the save
+  file format (`save`) and the renderer-independent day/night model (`sky`).
 - `crates/game`: Bevy application, input/presentation plugins and the adapter that
   uploads engine-independent mesh and image data to Bevy assets.
 
@@ -57,6 +58,18 @@ desktop and Android.
 - `world_core` provides the shared spatial queries: DDA voxel raycasting
   (shape-aware, so slabs are targeted by their real box) and per-axis AABB
   movement against block collision boxes (walking player, later mobs).
+- Saves store only player edits (`WorldEdits`, per chunk) plus seed, time
+  of day and player state. Blocks are written as `BlockKey`s through a
+  palette, so runtime `BlockId`s may change between versions; the format
+  has a magic, a version byte and strict bounds checks. `VoxelWorld`
+  records every edit and re-applies it to regenerated chunks
+  (`insert_generated_column`), so unloading never loses changes. The game's
+  `save` module loads before terrain streaming starts and writes through a
+  temporary file + rename.
+- `sky::sky_at(time)` maps the time of day to sun/moon direction, light
+  colour and illuminance, ambient light, sky and fog colours; the game's
+  `environment` module only copies that into Bevy lights, clear colour and
+  fog every frame.
 
 ## Platform constraints
 
@@ -69,6 +82,6 @@ budgets are complete.
 
 1. Greedy merging of compatible full-block faces (AO-aware) with repeat-safe UVs.
 2. Biomes, caves, water and cutout plants (grass, flowers).
-3. Saving edited chunks so edits survive unloading; LOD and memory budgets.
+3. LOD and memory budgets; crosshair/HUD and hotbar display.
 4. Android touch polish: jump button, block picker, graphics profile.
 5. Replace prototype atlas with texture arrays or another repeat-safe material pipeline.

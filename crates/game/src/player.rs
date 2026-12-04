@@ -15,7 +15,7 @@ use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use voxel_engine::terrain::{MAX_SURFACE_Y, TREE_MAX_HEIGHT, WORLD_BOTTOM_Y};
-use world_core::{Aabb, move_aabb};
+use world_core::{Aabb, BlockPos, CellBox, move_aabb};
 
 use crate::blocks::Blocks;
 use crate::touch::TouchControls;
@@ -91,17 +91,24 @@ pub const SPAWN_EYE: Vec3 = Vec3::new(0.5, 1.0 + EYE_HEIGHT, 6.0);
 /// there has been generated (x/z are replaced by the chosen spawn column).
 pub const INITIAL_EYE: Vec3 = Vec3::new(0.5, (MAX_SURFACE_Y - 20) as f32, 0.5);
 
-/// Spawn location on the ground; found once the spawn column is loaded.
+/// Where the player starts: on the ground of a chosen column (new world)
+/// or exactly where they left (loaded save, `restored`).
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct SpawnPoint {
     pub eye: Vec3,
-    /// The player has been put on the ground at least once.
+    /// Initial view angles.
+    pub yaw: f32,
+    pub pitch: f32,
+    /// `eye` comes from a save: keep it instead of searching the ground
+    /// (unless the spot has been filled with blocks).
+    pub restored: bool,
+    /// The player has been put into the world at least once.
     pub placed: bool,
 }
 
 impl Default for SpawnPoint {
     fn default() -> Self {
-        SpawnPoint { eye: INITIAL_EYE, placed: false }
+        SpawnPoint { eye: INITIAL_EYE, yaw: 0.0, pitch: -0.25, restored: false, placed: false }
     }
 }
 
@@ -134,6 +141,19 @@ pub struct PlayerBody {
 /// Collision box of a player whose eyes are at `eye`.
 pub fn player_aabb(eye: Vec3) -> Aabb {
     Aabb::from_feet([eye.x, eye.y - EYE_HEIGHT, eye.z], PLAYER_WIDTH, PLAYER_HEIGHT)
+}
+
+/// Whether `aabb` intersects the collision box of any block.
+pub fn overlaps_solid(aabb: &Aabb, solid: impl Fn(BlockPos) -> Option<CellBox>) -> bool {
+    let range = |axis: usize| aabb.min[axis].floor() as i32..=(aabb.max[axis].ceil() as i32 - 1);
+    range(1).any(|y| {
+        range(2).any(|z| {
+            range(0).any(|x| {
+                let cell = BlockPos::new(x, y, z);
+                solid(cell).is_some_and(|shape| Aabb::of_cell(cell, shape).intersects(aabb))
+            })
+        })
+    })
 }
 
 impl FirstPersonController {
@@ -195,6 +215,10 @@ impl Plugin for PlayerPlugin {
 /// Picks a dry, open spawn column near the world origin (no water, trees
 /// or floating island overhead).
 fn choose_spawn_column(streaming: Res<TerrainStreaming>, mut spawn: ResMut<SpawnPoint>) {
+    if spawn.restored {
+        info!("continuing at {:?}", spawn.eye);
+        return;
+    }
     let (x, ground, z) = streaming.generator().find_spawn(0, 0);
     spawn.eye = Vec3::new(x as f32 + 0.5, (ground + 12).max(INITIAL_EYE.y as i32) as f32, z as f32 + 0.5);
     info!("spawn column ({x}, {z}), ground at y = {ground}");
@@ -203,7 +227,8 @@ fn choose_spawn_column(streaming: Res<TerrainStreaming>, mut spawn: ResMut<Spawn
 fn spawn_player_camera(mut commands: Commands, settings: Res<ControlSettings>, spawn: Res<SpawnPoint>) {
     // Slightly downward view over the landscape; moved onto the ground by
     // `place_player_at_spawn` once the terrain below exists.
-    let controller = FirstPersonController { yaw: 0.0, pitch: -0.25 };
+    let controller =
+        FirstPersonController { yaw: spawn.yaw, pitch: spawn.pitch.clamp(-MAX_PITCH, MAX_PITCH) };
     commands.spawn((
         Name::new("Player Camera"),
         Camera3d::default(),
@@ -223,7 +248,8 @@ fn spawn_player_camera(mut commands: Commands, settings: Res<ControlSettings>, s
 }
 
 /// Puts the player on top of the highest solid block of the spawn column as
-/// soon as that column has been generated.
+/// soon as that column has been generated. A restored position is kept as
+/// it is, unless blocks now occupy it.
 fn place_player_at_spawn(
     world: Res<VoxelWorld>,
     blocks: Res<Blocks>,
@@ -233,6 +259,20 @@ fn place_player_at_spawn(
 ) {
     if spawn.placed || !streaming.is_loaded_at(spawn.eye) {
         return;
+    }
+    if spawn.restored {
+        let solid = |cell| world.chunks().collision_box_at(&blocks.0, cell);
+        if !overlaps_solid(&player_aabb(spawn.eye), solid) {
+            spawn.placed = true;
+            for (mut transform, mut body) in &mut player {
+                transform.translation = spawn.eye;
+                *body = PlayerBody::default();
+            }
+            info!("restored at {:?}", spawn.eye);
+            return;
+        }
+        warn!("saved position {:?} is inside blocks; moving to the surface", spawn.eye);
+        spawn.restored = false;
     }
     let (x, z) = (spawn.eye.x.floor() as i32, spawn.eye.z.floor() as i32);
     let top = MAX_SURFACE_Y + TREE_MAX_HEIGHT + 2;
@@ -509,6 +549,19 @@ mod tests {
             (eye, body) = walk_step(eye, body, swim, 1.0 / 60.0, open);
         }
         assert!((eye.y - start - SWIM_UP_SPEED).abs() < 0.05, "swam {}", eye.y - start);
+    }
+
+    #[test]
+    fn restored_position_inside_blocks_is_detected() {
+        let floor = |p: BlockPos| (p.y == 0).then_some(CellBox::UNIT);
+        // Standing on the floor (feet at y = 1) touches nothing.
+        assert!(!overlaps_solid(&player_aabb(SPAWN_EYE), floor));
+        // Sunk 0.5 blocks into it.
+        assert!(overlaps_solid(&player_aabb(SPAWN_EYE - Vec3::Y * 0.5), floor));
+        // A pillar next to the player only counts once the boxes overlap.
+        let pillar = |p: BlockPos| (p.x == 1 && p.z == 6).then_some(CellBox::UNIT);
+        assert!(!overlaps_solid(&player_aabb(Vec3::new(0.69, 5.0, 6.5)), pillar));
+        assert!(overlaps_solid(&player_aabb(Vec3::new(0.75, 5.0, 6.5)), pillar));
     }
 
     #[test]

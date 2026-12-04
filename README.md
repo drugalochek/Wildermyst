@@ -49,6 +49,8 @@ Desktop:
 - Left click: break the outlined block; right click: place a block.
 - 1–9, 0: choose the block to place (granite, loam, grassy loam, granite
   slab, oak log, oak leaves, sand, sandstone, glow crystal, poppy).
+- F5: save now (the game also saves every minute and on exit).
+- T (hold): speed time up 60× to see sunsets and nights.
 
 Phones and tablets (Android):
 
@@ -74,5 +76,28 @@ iron, gold, glowing crystal) run underground, and floating sky islands hover
 above the hills. Water and ice are translucent; you can swim. Terrain
 columns are generated and meshed in the background around the player (view
 radius 8 chunks on desktop, 5 on Android) and faded into the sky with
-distance fog. Block faces get per-vertex ambient occlusion. Edits are kept
-while their chunks stay loaded; saving comes in a later stage.
+distance fog. Block faces get per-vertex ambient occlusion.
+
+A full day lasts 20 minutes: the sun rises in the east and sets in the west,
+the sky, fog and ambient light change colour with it, and at night a dim
+blue moonlight remains (glowing blocks stand out).
+
+## Saves
+
+The world is saved automatically every minute, with F5, when the window is
+closed and when the Android app goes to the background. Only what the player
+changed is stored (the terrain is regenerated from the seed), together with
+the time of day and the player's position, view and walking/flying mode.
+Edits survive walking away: unloaded chunks get them back when they are
+generated again.
+
+| Platform | Save file |
+| --- | --- |
+| Windows | `%APPDATA%\Wildermyst\world.wmsave` |
+| Linux | `$XDG_DATA_HOME/wildermyst/world.wmsave` (`~/.local/share/...`) |
+| macOS | `~/Library/Application Support/Wildermyst/world.wmsave` |
+| Android | app-internal storage (removed with the app or "Clear data") |
+
+Set `WILDERMYST_SAVE_DIR` to use another folder. Delete the file to start a
+new world. A save that cannot be read is renamed to `world.wmsave.bad` and a
+new world starts, so it is never overwritten.
