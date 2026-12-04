@@ -1,23 +1,36 @@
-# Wildermyst — Roadmap
+# Wildermyst roadmap
 
-## Stage 1. Foundation — in progress
+## Stage 1: foundation
 
-- [x] Rust workspace (`world_core`, `voxel_engine`, `game`), Bevy 0.20.1 dependency setup
-- [x] Block model: ids, keys, shapes (full, slab), render layers, face textures, registry
-- [x] Coordinates and configurable chunk dimensions (default 32³)
-- [x] Block mesher with face culling, procedural prototype textures and atlas
-- [x] Bevy app: window, first-person camera, mouse look, WASD fly controls, test blocks, sun
-- [ ] Verified build and launch of the `wildermyst` binary on a desktop machine (see README)
+- [x] Rust workspace with `world_core`, `voxel_engine` and Bevy game crate.
+- [x] Single block registry with stable keys, runtime ids, full blocks and slabs.
+- [x] Shared world, chunk and local coordinate types; validated chunk dimensions.
+- [x] Shape-aware block mesher, per-face textures, atlas UVs and prototype textures.
+- [x] Shared desktop/Android application entry point.
+- [x] Windows executable and Android ARM64 APK build pipelines.
+- [ ] Verify desktop executable launch and Android runtime input/rendering on devices.
 
-## Stage 2. Voxel Engine — next
+## Stage 2: chunk foundation
 
-1. `Chunk` storage (palette + packed indices, uniform-chunk fast path) and `ChunkMap`.
-2. Chunk mesher: per-chunk face culling with neighbour-chunk borders.
-3. Greedy meshing for full opaque faces (benchmark vs. naive culling).
-4. Dirty-chunk remeshing: an edit remeshes only its chunk and touched neighbours.
-5. Block raycast (DDA): break / place blocks, slabs.
-6. AABB collision + walking controller (gravity, jump), fly mode toggle.
-7. Background meshing with `AsyncComputeTaskPool`.
+- [x] Dense chunk storage using `world_core::BlockId` and `ChunkDimensions`.
+- [x] Chunk map with consistent dimensions and signed world-coordinate lookup.
+- [x] Chunk meshing with neighbour sampling across loaded chunk boundaries.
+- [ ] Greedy merging of compatible full-block faces with repeat-safe UVs.
+- [ ] Dirty-chunk invalidation after edits and neighbour load/unload.
+- [ ] DDA block raycast, placement and removal.
+- [ ] Player collision, gravity, jumping and walking mode.
+- [ ] Background generation and meshing with bounded worker scheduling.
 
-Later stages follow the master specification (Surface Detail → World Generation →
-Hydrology → Vegetation & Ecosystem → Gameplay → Fantasy → Advanced Gameplay → Alpha).
+## Stage 3: world generation and streaming
+
+- [ ] Smooth deterministic multi-octave terrain noise and biomes.
+- [ ] Caves, structures, vegetation and water systems.
+- [ ] Camera-centred chunk streaming with memory and CPU budgets.
+- [ ] LOD and distance-aware update scheduling.
+
+## Stage 4: gameplay and platforms
+
+- [ ] Shared PC controls with sensitivity and key rebinding.
+- [ ] Android touch controls and mobile graphics/memory profiles.
+- [ ] Inventory, crafting, survival systems and persistence.
+- [ ] Performance profiling and release builds for Windows and Android.
