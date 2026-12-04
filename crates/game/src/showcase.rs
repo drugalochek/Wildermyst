@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use bevy::prelude::*;
 use voxel_engine::{AtlasLayout, Chunk, ChunkMap, MeshData, mesh_chunk};
-use world_core::{BlockId, BlockPos, BlockRegistry, ChunkDimensions, ChunkPos};
+use world_core::{BlockId, BlockPos, BlockRegistry, ChunkDimensions};
 
 use crate::blocks::{BlockRenderAssets, Blocks, PrototypeBlocks};
 use crate::render_bridge::mesh_from_data;
@@ -75,7 +75,10 @@ pub fn mesh_layout(
             chunk_positions.push(chunk_position);
         }
         let stored = chunks.get_mut(chunk_position).expect("chunk was inserted before writing");
-        debug_assert!(stored.set(local_position, block_id));
+        // Do not put side effects inside debug_assert!: release builds remove
+        // the entire expression, which would leave every showcase chunk empty.
+        let written = stored.set(local_position, block_id);
+        debug_assert!(written, "showcase block must fit inside its chunk");
     }
 
     // Stable ordering makes preview mesh generation deterministic despite the
@@ -139,8 +142,9 @@ mod tests {
         let atlas = AtlasLayout::for_tile_count(4, 16);
         let mesh = mesh_layout(&layout, &registry, &atlas);
         assert!(mesh.validate().is_ok());
-        // Far fewer quads than 6 per block: interior and chunk-border faces are culled.
         let quads = mesh.triangle_count() / 2;
+        assert!(quads > 0, "showcase mesh must contain visible voxel faces");
+        // Far fewer quads than 6 per block: interior and chunk-border faces are culled.
         assert!(quads < layout.len() * 6 / 2, "{quads} quads for {} blocks", layout.len());
     }
 }

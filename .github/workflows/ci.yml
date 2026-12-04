@@ -34,6 +34,8 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Run tests
         run: cargo test --workspace
+      - name: Run release-mode tests
+        run: cargo test --workspace --release
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Check workspace
