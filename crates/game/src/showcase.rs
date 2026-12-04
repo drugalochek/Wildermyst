@@ -61,8 +61,8 @@ pub fn mesh_layout(
     registry: &BlockRegistry,
     atlas: &AtlasLayout,
 ) -> MeshData {
-    let dimensions = ChunkDimensions::new(SHOWCASE_CHUNK_EDGE)
-        .expect("showcase chunk edge is a supported power of two");
+    let dimensions =
+        ChunkDimensions::new(SHOWCASE_CHUNK_EDGE).expect("showcase chunk edge is a supported power of two");
     let mut chunks = ChunkMap::new(dimensions);
     let mut chunk_positions = Vec::new();
 
@@ -74,9 +74,7 @@ pub fn mesh_layout(
                 .expect("all showcase chunks use the same dimensions");
             chunk_positions.push(chunk_position);
         }
-        let stored = chunks
-            .get_mut(chunk_position)
-            .expect("chunk was inserted before writing");
+        let stored = chunks.get_mut(chunk_position).expect("chunk was inserted before writing");
         debug_assert!(stored.set(local_position, block_id));
     }
 
@@ -107,11 +105,7 @@ fn spawn_test_blocks(
 ) {
     let layout = test_layout(&ids);
     let data = mesh_layout(&layout, &blocks, &render.atlas);
-    info!(
-        "test scene: {} blocks -> {} quads across chunk meshes",
-        layout.len(),
-        data.triangle_count() / 2
-    );
+    info!("test scene: {} blocks -> {} quads across chunk meshes", layout.len(), data.triangle_count() / 2);
     commands.spawn((
         Name::new("Test Blocks"),
         Mesh3d(meshes.add(mesh_from_data(data))),
@@ -147,10 +141,6 @@ mod tests {
         assert!(mesh.validate().is_ok());
         // Far fewer quads than 6 per block: interior and chunk-border faces are culled.
         let quads = mesh.triangle_count() / 2;
-        assert!(
-            quads < layout.len() * 6 / 2,
-            "{quads} quads for {} blocks",
-            layout.len()
-        );
+        assert!(quads < layout.len() * 6 / 2, "{quads} quads for {} blocks", layout.len());
     }
 }
