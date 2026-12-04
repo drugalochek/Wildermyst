@@ -115,7 +115,7 @@ enum Kind {
 
 /// Registry key, display name and construction of every terrain role, in
 /// [`TerrainPalette::NAMES`] order.
-const TERRAIN_BLOCKS: [(&str, &str, &str, Kind); 37] = {
+const TERRAIN_BLOCKS: [(&str, &str, &str, Kind); 36] = {
     use Kind::*;
     use TileStyle as T;
     [
