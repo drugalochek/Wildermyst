@@ -43,11 +43,12 @@ Desktop:
 - Left mouse button: capture mouse (Escape releases it).
 - Mouse: look around.
 - WASD: move; Left Ctrl: sprint.
-- Space: jump (walking) / fly up (flying); Left Shift: fly down.
+- Space: jump (walking) / swim up (in water) / fly up (flying); Left Shift:
+  fly down.
 - F: switch between walking (gravity and collision) and flying (no collision).
 - Left click: break the outlined block; right click: place a block.
-- 1–6: choose the block to place (granite, loam, grassy loam, granite slab,
-  oak log, oak leaves).
+- 1–9, 0: choose the block to place (granite, loam, grassy loam, granite
+  slab, oak log, oak leaves, sand, sandstone, glow crystal, poppy).
 
 Phones and tablets (Android):
 
@@ -63,8 +64,14 @@ the player.
 
 ## World
 
-The world is generated from a fixed seed: rolling hills and plains, grass
-over loam over granite, bare rock on steep slopes and oak trees. Terrain
+The world is generated from a fixed seed. Continent, mountain and river noise
+shape the land; temperature, humidity and a "magic" field pick the biome: oceans and frozen seas,
+sandy beaches, plains with flowers, oak and birch forests, swamps, spruce
+taiga, tundra, deserts with cacti, rocky mountains and snowy peaks, plus the
+fantasy enchanted grove (glowing mystwood) and mushroom glade (giant
+mushrooms, glowcaps). Rivers cut through the land, caves and ore veins (coal,
+iron, gold, glowing crystal) run underground, and floating sky islands hover
+above the hills. Water and ice are translucent; you can swim. Terrain
 columns are generated and meshed in the background around the player (view
 radius 8 chunks on desktop, 5 on Android) and faded into the sky with
 distance fog. Block faces get per-vertex ambient occlusion. Edits are kept

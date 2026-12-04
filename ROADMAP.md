@@ -26,9 +26,15 @@
 ## Stage 3: world generation and streaming
 
 - [x] Smooth deterministic multi-octave terrain noise (hills, plains, rocky slopes).
-- [ ] Biomes.
+- [x] Climate-driven biomes (oceans, beaches, plains, forests, swamps, taiga,
+  tundra, desert, mountains, snowy peaks, enchanted grove, mushroom glade).
 - [x] Trees that cross chunk borders deterministically.
-- [ ] Caves, structures, grass/flower plants and water systems.
+- [x] Caves (3D noise tunnels and caverns), ore veins, deep stone layer.
+- [x] Grass, ferns, flowers, mushrooms and glowcaps; birch, spruce, mystwood,
+  giant mushrooms and cacti.
+- [x] Sea-level oceans, river valleys, swamps, ice; swimming.
+- [x] Floating sky islands.
+- [ ] Structures (ruins, villages) and flowing water.
 - [x] Camera-centred chunk column streaming with job limits and unload hysteresis.
 - [ ] Persistence of edited chunks across unload.
 - [ ] LOD and distance-aware update scheduling.
@@ -36,7 +42,7 @@
 ## Visual stage (shader-pack look)
 
 - [x] Distance fog matched to the sky, warm sun tint.
-- [ ] Cutout plants (grass, flowers) and translucent leaves.
+- [x] Cutout plants and leaves, translucent water and ice, glowing blocks.
 - [ ] Higher-resolution hand-crafted textures with normal maps.
 - [ ] Bloom, sky gradient/atmosphere, water reflections, SSAO (desktop profile).
 - [ ] Mobile graphics profile that keeps the cheap subset.

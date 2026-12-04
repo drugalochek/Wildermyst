@@ -109,6 +109,10 @@ pub enum BlockShape {
     Full,
     /// Half-height block (slab).
     Slab(VerticalHalf),
+    /// Two crossed vertical quads inside the cell (grass, flowers). Never
+    /// touches the cell boundary, so it neither hides nor is hidden by
+    /// neighbours.
+    Cross,
 }
 
 /// Axis-aligned box in cell-local coordinates (`0.0..=1.0`).
@@ -134,6 +138,7 @@ impl BlockShape {
             BlockShape::Slab(VerticalHalf::Top) => {
                 Some(CellBox { min: [0.0, 0.5, 0.0], max: [1.0, 1.0, 1.0] })
             }
+            BlockShape::Cross => Some(CellBox { min: [0.15, 0.0, 0.15], max: [0.85, 0.8, 0.85] }),
         }
     }
 
@@ -143,6 +148,9 @@ impl BlockShape {
         let Some(b) = self.cell_box() else {
             return false;
         };
+        if self == BlockShape::Cross {
+            return false;
+        }
         match face {
             BlockFace::PosX => b.max[0] >= 1.0,
             BlockFace::NegX => b.min[0] <= 0.0,
@@ -157,7 +165,7 @@ impl BlockShape {
     /// i.e. it hides the adjacent face of the neighbouring block.
     pub fn covers_face(self, face: BlockFace) -> bool {
         match self {
-            BlockShape::Empty => false,
+            BlockShape::Empty | BlockShape::Cross => false,
             BlockShape::Full => true,
             BlockShape::Slab(VerticalHalf::Bottom) => face == BlockFace::NegY,
             BlockShape::Slab(VerticalHalf::Top) => face == BlockFace::PosY,
@@ -215,6 +223,11 @@ pub struct BlockDefinition {
     pub textures: BlockFaceTextures,
     /// Takes part in collisions.
     pub solid: bool,
+    /// Faces between two blocks of this same type are hidden (water,
+    /// leaves) even though the block does not occlude other neighbours.
+    pub cull_same: bool,
+    /// Liquid: not solid, not targetable, can be swum in and replaced.
+    pub fluid: bool,
 }
 
 impl BlockDefinition {
@@ -232,6 +245,38 @@ impl BlockDefinition {
             render_layer: RenderLayer::Opaque,
             textures,
             solid: true,
+            cull_same: false,
+            fluid: false,
+        }
+    }
+
+    /// Solid full block with alpha-tested textures (leaves). Neighbouring
+    /// blocks of the same type hide their shared faces.
+    pub fn cutout(key: BlockKey, display_name: impl Into<String>, textures: BlockFaceTextures) -> Self {
+        BlockDefinition {
+            render_layer: RenderLayer::Cutout,
+            cull_same: true,
+            ..Self::solid(key, display_name, BlockShape::Full, textures)
+        }
+    }
+
+    /// Non-solid crossed-quad plant (grass, flowers, mushrooms).
+    pub fn plant(key: BlockKey, display_name: impl Into<String>, texture: TextureSlot) -> Self {
+        BlockDefinition {
+            render_layer: RenderLayer::Cutout,
+            solid: false,
+            ..Self::solid(key, display_name, BlockShape::Cross, BlockFaceTextures::uniform(texture))
+        }
+    }
+
+    /// Translucent liquid filling the cell.
+    pub fn liquid(key: BlockKey, display_name: impl Into<String>, texture: TextureSlot) -> Self {
+        BlockDefinition {
+            render_layer: RenderLayer::Translucent,
+            solid: false,
+            cull_same: true,
+            fluid: true,
+            ..Self::solid(key, display_name, BlockShape::Full, BlockFaceTextures::uniform(texture))
         }
     }
 
@@ -243,11 +288,58 @@ impl BlockDefinition {
     pub fn is_empty(&self) -> bool {
         self.shape == BlockShape::Empty
     }
+
+    /// Whether `neighbour`, touching this block's side `face`, hides that face.
+    pub fn hidden_by(&self, face: BlockFace, neighbour: &BlockDefinition) -> bool {
+        self.shape.touches_boundary(face)
+            && (neighbour.occludes(face.opposite()) || (self.cull_same && neighbour.key == self.key))
+    }
+
+    /// Placing a block may overwrite this one (air, liquids, plants).
+    pub fn is_replaceable(&self) -> bool {
+        self.is_empty() || self.fluid || self.shape == BlockShape::Cross
+    }
+
+    /// Can be hit by the block-targeting ray (everything but air and liquids).
+    pub fn is_targetable(&self) -> bool {
+        !self.is_empty() && !self.fluid
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn key(name: &str) -> BlockKey {
+        BlockKey::new(format!("t:{name}")).unwrap()
+    }
+
+    #[test]
+    fn cutout_liquid_and_plant_culling() {
+        let stone = BlockDefinition::solid(
+            key("stone"),
+            "Stone",
+            BlockShape::Full,
+            BlockFaceTextures::uniform(TextureSlot(0)),
+        );
+        let leaves =
+            BlockDefinition::cutout(key("leaves"), "Leaves", BlockFaceTextures::uniform(TextureSlot(1)));
+        let water = BlockDefinition::liquid(key("water"), "Water", TextureSlot(2));
+        let grass = BlockDefinition::plant(key("grass"), "Grass", TextureSlot(3));
+        // Same-type faces disappear; leaves and water never hide other blocks.
+        assert!(leaves.hidden_by(BlockFace::PosX, &leaves));
+        assert!(water.hidden_by(BlockFace::PosY, &water));
+        assert!(!stone.hidden_by(BlockFace::PosX, &leaves));
+        assert!(!stone.hidden_by(BlockFace::PosX, &water));
+        assert!(water.hidden_by(BlockFace::NegY, &stone));
+        assert!(!water.hidden_by(BlockFace::PosX, &leaves));
+        // Plants are inside the cell: never hidden and never hiding.
+        assert!(!grass.hidden_by(BlockFace::NegY, &stone));
+        assert!(!stone.hidden_by(BlockFace::PosY, &grass));
+        assert!(!grass.solid && grass.is_replaceable() && grass.is_targetable());
+        assert!(!water.solid && water.is_replaceable() && !water.is_targetable());
+        assert!(leaves.solid && !leaves.is_replaceable());
+    }
 
     #[test]
     fn block_key_validation() {

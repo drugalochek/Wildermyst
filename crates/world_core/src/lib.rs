@@ -22,6 +22,6 @@ pub use block::{
 pub use collision::{Aabb, MoveResult, move_aabb};
 pub use coords::{BlockPos, ChunkDimensions, ChunkPos, InvalidChunkEdge, LocalBlockPos};
 pub use face::{BlockFace, FaceMask};
-pub use noise::{Fbm, value_noise_2d};
+pub use noise::{Fbm, value_noise_2d, value_noise_3d};
 pub use raycast::{RaycastHit, raycast};
 pub use registry::{BlockRegistry, RegistryError};

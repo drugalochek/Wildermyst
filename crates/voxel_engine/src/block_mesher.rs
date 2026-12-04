@@ -15,7 +15,8 @@ use crate::mesh::MeshData;
 /// described by `neighbor(face)` (`None` = nothing there / not loaded → draw).
 ///
 /// A face is hidden only if it lies on the cell boundary *and* the neighbour
-/// fully covers the opposite side.
+/// fully covers the opposite side, or both blocks are of the same type that
+/// culls against itself (water next to water, leaves next to leaves).
 pub fn visible_faces<'a>(
     def: &BlockDefinition,
     mut neighbor: impl FnMut(BlockFace) -> Option<&'a BlockDefinition>,
@@ -26,8 +27,7 @@ pub fn visible_faces<'a>(
     BlockFace::ALL
         .into_iter()
         .filter(|&face| {
-            let hidden = def.shape.touches_boundary(face)
-                && neighbor(face).is_some_and(|n| n.occludes(face.opposite()));
+            let hidden = neighbor(face).is_some_and(|n| def.hidden_by(face, n));
             !hidden
         })
         .collect()
@@ -52,16 +52,95 @@ pub fn mesh_block_shaded(
     visible: FaceMask,
     atlas: &AtlasLayout,
     out: &mut MeshData,
-    mut shade: impl FnMut(BlockFace, [f32; 3]) -> f32,
+    shade: impl FnMut(BlockFace, [f32; 3]) -> f32,
 ) {
     let Some(cell) = def.shape.cell_box() else {
         return;
     };
+    mesh_box_shaded(def, cell, origin, visible, atlas, out, shade);
+}
+
+/// Like [`mesh_block_shaded`] but with an explicit box inside the cell
+/// (e.g. a liquid whose surface sits below the top of the cell).
+pub fn mesh_box_shaded(
+    def: &BlockDefinition,
+    cell: CellBox,
+    origin: [f32; 3],
+    visible: FaceMask,
+    atlas: &AtlasLayout,
+    out: &mut MeshData,
+    mut shade: impl FnMut(BlockFace, [f32; 3]) -> f32,
+) {
     for face in visible.iter() {
         let (corners, uvs) = face_quad(face, cell, atlas.uv_rect(def.textures.get(face)));
         let shades = corners.map(|corner| shade(face, corner));
         let corners = corners.map(|[x, y, z]| [x + origin[0], y + origin[1], z + origin[2]]);
         out.push_quad_shaded(corners, face.normal_f32(), uvs, shades);
+    }
+}
+
+/// Height of a liquid surface that has no more liquid above it.
+pub const LIQUID_SURFACE: f32 = 0.875;
+
+/// Meshes a liquid cell. Its top sits at [`LIQUID_SURFACE`] unless the same
+/// liquid continues above (`covered`), and the surface is two-sided so it
+/// can also be seen from under water.
+pub fn mesh_liquid(
+    def: &BlockDefinition,
+    origin: [f32; 3],
+    visible: FaceMask,
+    covered: bool,
+    atlas: &AtlasLayout,
+    out: &mut MeshData,
+) {
+    let mut cell = CellBox::UNIT;
+    let mut visible = visible;
+    if !covered {
+        cell.max[1] = LIQUID_SURFACE;
+        // The lowered surface is always open to the cell above.
+        visible.insert(BlockFace::PosY);
+    }
+    mesh_box_shaded(def, cell, origin, visible, atlas, out, |_, _| 1.0);
+    if !covered {
+        let (corners, uvs) =
+            face_quad(BlockFace::PosY, cell, atlas.uv_rect(def.textures.get(BlockFace::PosY)));
+        let [a, b, c, d] = corners.map(|[x, y, z]| [x + origin[0], y + origin[1], z + origin[2]]);
+        let [ua, ub, uc, ud] = uvs;
+        out.push_quad([d, c, b, a], [0.0, -1.0, 0.0], [ud, uc, ub, ua]);
+    }
+}
+
+/// Inset of the crossed plant quads from the cell corners (diagonal ≈ 1 block).
+const CROSS_INSET: f32 = 0.146_446_6;
+
+/// Meshes a crossed-quad plant: two vertical diagonal quads, each visible
+/// from both sides. `jitter` shifts it horizontally (breaks up the grid),
+/// `shade` is the brightness at the foot and at the tip.
+pub fn mesh_cross(
+    def: &BlockDefinition,
+    origin: [f32; 3],
+    jitter: [f32; 2],
+    atlas: &AtlasLayout,
+    out: &mut MeshData,
+    shade: [f32; 2],
+) {
+    let rect = atlas.uv_rect(def.textures.get(BlockFace::PosX));
+    let (lo, hi) = (CROSS_INSET, 1.0 - CROSS_INSET);
+    let [ox, oy, oz] = origin;
+    let (ox, oz) = (ox + jitter[0], oz + jitter[1]);
+    let at = |x: f32, y: f32, z: f32| [ox + x, oy + y, oz + z];
+    let uvs = [rect.lerp(0.0, 1.0), rect.lerp(1.0, 1.0), rect.lerp(1.0, 0.0), rect.lerp(0.0, 0.0)];
+    let shades = [shade[0], shade[0], shade[1], shade[1]];
+    let s = std::f32::consts::FRAC_1_SQRT_2;
+    // Counter-clockwise [a, b, c, d] faces (-dz, 0, dx) for a quad from `from` to `to`.
+    for (from, to, normal) in [((lo, lo), (hi, hi), [-s, 0.0, s]), ((lo, hi), (hi, lo), [s, 0.0, s])] {
+        let [a, b, c, d] =
+            [at(from.0, 0.0, from.1), at(to.0, 0.0, to.1), at(to.0, 1.0, to.1), at(from.0, 1.0, from.1)];
+        let [ua, ub, uc, ud] = uvs;
+        let [sa, sb, sc, sd] = shades;
+        out.push_quad_shaded([a, b, c, d], normal, uvs, shades);
+        // Mirrored back side.
+        out.push_quad_shaded([b, a, d, c], normal.map(|v| -v), [ub, ua, ud, uc], [sb, sa, sd, sc]);
     }
 }
 

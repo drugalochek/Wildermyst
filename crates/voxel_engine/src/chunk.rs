@@ -8,12 +8,14 @@
 use std::collections::HashMap;
 use std::fmt;
 
+use world_core::hash::{hash3, unit_f32};
 use world_core::{
     BlockFace, BlockId, BlockPos, BlockRegistry, BlockShape, CellBox, ChunkDimensions, ChunkPos,
-    LocalBlockPos,
+    LocalBlockPos, RenderLayer,
 };
 
-use crate::block_mesher::mesh_block_shaded;
+use crate::block_mesher::{mesh_block_shaded, mesh_cross, mesh_liquid};
+use crate::mesh::ChunkMesh;
 use crate::{AtlasLayout, MeshData, visible_faces};
 
 /// Dense chunk data in the canonical world_core X/Z/Y index layout.
@@ -179,9 +181,10 @@ impl ChunkMap {
         if definition.solid { definition.shape.cell_box() } else { None }
     }
 
-    /// Shape box used for targeting (raycasts): any non-empty block.
+    /// Shape box used for targeting (raycasts): any block except air and liquids.
     pub fn target_box_at(&self, registry: &BlockRegistry, world_position: BlockPos) -> Option<CellBox> {
-        registry.get_or_air(self.block_at(world_position)?).shape.cell_box()
+        let definition = registry.get_or_air(self.block_at(world_position)?);
+        if definition.is_targetable() { definition.shape.cell_box() } else { None }
     }
 }
 
@@ -271,26 +274,38 @@ pub fn mesh_chunk(
     chunks: &ChunkMap,
     registry: &BlockRegistry,
     atlas: &AtlasLayout,
-) -> MeshData {
+) -> ChunkMesh {
     if chunks.get(position).is_none() {
-        return MeshData::new();
+        return ChunkMesh::new();
     }
     mesh_neighborhood(&ChunkNeighborhood::capture(chunks, position), registry, atlas)
 }
 
-/// Meshes the centre chunk of a snapshot, with per-corner ambient occlusion
-/// on full blocks. Pure function of its inputs: safe on any thread.
+/// Seed of the per-cell plant offset (pure function of the world position,
+/// so plants keep their place across re-meshes).
+const PLANT_JITTER_SEED: u64 = 0x91A7_7E55;
+/// Largest horizontal plant offset from the cell centre.
+const PLANT_JITTER: f32 = 0.18;
+/// Plant brightness at the foot and at the tip (fake self-shadowing).
+const PLANT_SHADE: [f32; 2] = [0.68, 1.0];
+
+/// Meshes the centre chunk of a snapshot into opaque, cutout and
+/// translucent layers, with per-corner ambient occlusion on full blocks.
+/// Pure function of its inputs: safe on any thread.
 pub fn mesh_neighborhood(
     snapshot: &ChunkNeighborhood,
     registry: &BlockRegistry,
     atlas: &AtlasLayout,
-) -> MeshData {
+) -> ChunkMesh {
     let edge = snapshot.dimensions.edge() as i32;
     let edge_area = (edge * edge) as usize;
-    let mut mesh = MeshData::with_quad_capacity(edge_area * 6);
+    let mut mesh = ChunkMesh { opaque: MeshData::with_quad_capacity(edge_area * 6), ..ChunkMesh::default() };
     let definition_at = |x: i32, y: i32, z: i32| snapshot.get(x, y, z).map(|id| registry.get_or_air(id));
-    let occluder =
-        |x: i32, y: i32, z: i32| definition_at(x, y, z).is_some_and(|d| d.shape == BlockShape::Full);
+    let occluder = |x: i32, y: i32, z: i32| {
+        definition_at(x, y, z)
+            .is_some_and(|d| d.shape == BlockShape::Full && d.render_layer != RenderLayer::Translucent)
+    };
+    let base = snapshot.dimensions.chunk_origin(snapshot.position);
 
     for y in 0..edge {
         for z in 0..edge {
@@ -299,16 +314,31 @@ pub fn mesh_neighborhood(
                 if definition.is_empty() {
                     continue;
                 }
+                let origin = [x as f32, y as f32, z as f32];
+                let out = mesh.layer_mut(definition.render_layer);
+                if definition.shape == BlockShape::Cross {
+                    let h = hash3(PLANT_JITTER_SEED, base.x + x, base.y + y, base.z + z);
+                    let offset = |bits: u64| (unit_f32(bits) * 2.0 - 1.0) * PLANT_JITTER;
+                    let jitter = [offset(h), offset(h.rotate_left(32))];
+                    mesh_cross(definition, origin, jitter, atlas, out, PLANT_SHADE);
+                    continue;
+                }
                 let visible = visible_faces(definition, |face| {
                     let [dx, dy, dz] = face.normal();
                     definition_at(x + dx, y + dy, z + dz)
                 });
+                if definition.fluid {
+                    let covered = definition_at(x, y + 1, z).is_some_and(|above| above.key == definition.key);
+                    if !visible.is_empty() || !covered {
+                        mesh_liquid(definition, origin, visible, covered, atlas, out);
+                    }
+                    continue;
+                }
                 if visible.is_empty() {
                     continue;
                 }
                 let full = definition.shape == BlockShape::Full;
-                let origin = [x as f32, y as f32, z as f32];
-                mesh_block_shaded(definition, origin, visible, atlas, &mut mesh, |face, corner| {
+                mesh_block_shaded(definition, origin, visible, atlas, out, |face, corner| {
                     if !full {
                         return 1.0;
                     }
@@ -338,6 +368,7 @@ pub fn mesh_neighborhood(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::LIQUID_SURFACE;
     use world_core::{BlockDefinition, BlockFaceTextures, BlockKey, BlockShape, TextureSlot};
 
     fn dimensions() -> ChunkDimensions {
@@ -441,7 +472,8 @@ mod tests {
 
         let mesh = mesh_chunk(ChunkPos::default(), &map, &registry, &atlas());
         assert!(mesh.validate().is_ok());
-        assert_eq!(mesh.triangle_count() / 2, 6);
+        assert_eq!(mesh.opaque.triangle_count() / 2, 6);
+        assert!(mesh.cutout.is_empty() && mesh.translucent.is_empty());
     }
 
     #[test]
@@ -505,14 +537,91 @@ mod tests {
             &registry,
             &atlas(),
         );
-        assert!(lonely.colors.iter().all(|c| c[0] == 1.0), "a lone block has no occlusion");
+        assert!(lonely.opaque.colors.iter().all(|c| c[0] == 1.0), "a lone block has no occlusion");
 
         for p in [[2, 2, 2], [3, 2, 2], [3, 3, 2]] {
             map.set_block(BlockPos::new(p[0], p[1], p[2]), id);
         }
         let mesh = mesh_chunk(ChunkPos::new(0, 0, 0), &map, &registry, &atlas());
         assert!(mesh.validate().is_ok());
-        assert!(mesh.colors.iter().all(|c| AO_LEVELS.contains(&c[0])));
-        assert!(mesh.colors.iter().any(|c| c[0] < 1.0), "the inner corner must be occluded");
+        assert!(mesh.opaque.colors.iter().all(|c| AO_LEVELS.contains(&c[0])));
+        assert!(mesh.opaque.colors.iter().any(|c| c[0] < 1.0), "the inner corner must be occluded");
+    }
+
+    fn mixed_registry() -> (BlockRegistry, [BlockId; 4]) {
+        let (mut registry, stone) = registry();
+        let key = |name: &str| BlockKey::new(format!("wildermyst:test_{name}")).unwrap();
+        let water =
+            registry.register(BlockDefinition::liquid(key("water"), "Water", TextureSlot(0))).unwrap();
+        let leaves = registry
+            .register(BlockDefinition::cutout(
+                key("leaves"),
+                "Leaves",
+                BlockFaceTextures::uniform(TextureSlot(0)),
+            ))
+            .unwrap();
+        let grass = registry.register(BlockDefinition::plant(key("grass"), "Grass", TextureSlot(0))).unwrap();
+        (registry, [stone, water, leaves, grass])
+    }
+
+    #[test]
+    fn water_leaves_and_plants_go_to_their_own_layers() {
+        let dims = dimensions();
+        let (registry, [stone, water, leaves, grass]) = mixed_registry();
+        let mut map = ChunkMap::new(dims);
+        map.set_block(BlockPos::new(1, 1, 1), stone);
+        map.set_block(BlockPos::new(3, 1, 1), leaves);
+        map.set_block(BlockPos::new(4, 1, 1), leaves);
+        map.set_block(BlockPos::new(1, 2, 1), grass);
+        map.set_block(BlockPos::new(6, 1, 1), water);
+        map.set_block(BlockPos::new(6, 1, 2), water);
+        let mesh = mesh_chunk(ChunkPos::new(0, 0, 0), &map, &registry, &atlas());
+        assert!(mesh.validate().is_ok());
+        // Stone: 6 faces; the plant above does not hide its top.
+        assert_eq!(mesh.opaque.triangle_count() / 2, 6);
+        // Two leaves share one hidden face pair: 10 faces; plant: 2 two-sided quads.
+        assert_eq!(mesh.cutout.triangle_count() / 2, 10 + 4);
+        // Two water cells: 10 outer faces + 2 underside surfaces.
+        assert_eq!(mesh.translucent.triangle_count() / 2, 12);
+        let top = mesh.translucent.positions.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
+        assert!((top - (1.0 + LIQUID_SURFACE)).abs() < 1e-6, "open water surface is lowered");
+        assert_eq!(mesh.triangle_count(), mesh.opaque.triangle_count() + 28 + 24);
+    }
+
+    #[test]
+    fn submerged_blocks_keep_their_faces_and_water_hides_nothing() {
+        let dims = dimensions();
+        let (registry, [stone, water, ..]) = mixed_registry();
+        let mut map = ChunkMap::new(dims);
+        map.set_block(BlockPos::new(2, 2, 2), stone);
+        map.set_block(BlockPos::new(3, 2, 2), water);
+        map.set_block(BlockPos::new(3, 3, 2), water);
+        let mesh = mesh_chunk(ChunkPos::new(0, 0, 0), &map, &registry, &atlas());
+        // Stone keeps the face towards the water; the water face towards stone is hidden.
+        assert_eq!(mesh.opaque.triangle_count() / 2, 6);
+        // Lower cell: 4 sides (one to stone hidden → 3) + bottom; covered, no surface.
+        // Upper cell: 4 sides + lowered top + its underside.
+        assert_eq!(mesh.translucent.triangle_count() / 2, 4 + 6);
+        // Ambient occlusion ignores water.
+        assert!(mesh.opaque.colors.iter().all(|c| c[0] == 1.0));
+    }
+
+    #[test]
+    fn plants_are_jittered_deterministically_and_not_targetable_water() {
+        let dims = dimensions();
+        let (registry, [_, water, _, grass]) = mixed_registry();
+        let mut map = ChunkMap::new(dims);
+        map.set_block(BlockPos::new(2, 2, 2), grass);
+        map.set_block(BlockPos::new(5, 2, 2), water);
+        let a = mesh_chunk(ChunkPos::new(0, 0, 0), &map, &registry, &atlas());
+        let b = mesh_chunk(ChunkPos::new(0, 0, 0), &map, &registry, &atlas());
+        assert_eq!(a, b);
+        for p in &a.cutout.positions {
+            assert!((1.6..=3.4).contains(&p[0]) && (1.6..=3.4).contains(&p[2]), "plant left its cell: {p:?}");
+        }
+        assert!(map.target_box_at(&registry, BlockPos::new(2, 2, 2)).is_some());
+        assert!(map.target_box_at(&registry, BlockPos::new(5, 2, 2)).is_none());
+        assert!(map.collision_box_at(&registry, BlockPos::new(2, 2, 2)).is_none());
+        assert!(map.collision_box_at(&registry, BlockPos::new(5, 2, 2)).is_none());
     }
 }

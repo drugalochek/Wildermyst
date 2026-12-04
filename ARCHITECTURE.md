@@ -23,19 +23,32 @@ desktop and Android.
 - World-to-chunk conversion uses signed coordinates and works across zero.
 - Chunk storage uses the canonical X-fastest, then Z, then Y indexing from
   `world_core`.
-- The block mesher supports full blocks and half-height slabs, per-face texture
-  slots, UV cropping and neighbour-aware face visibility.
+- The block mesher supports full blocks, half-height slabs, crossed-quad
+  plants and liquids (lowered two-sided surface), per-face texture slots, UV
+  cropping and neighbour-aware face visibility (`cull_same` hides faces
+  between two leaves or two water blocks).
+- Every chunk is meshed into three render layers (`ChunkMesh`): opaque,
+  cutout (alpha-tested leaves and plants) and translucent (blended water and
+  ice). The game draws each layer with its own material; one colour atlas
+  and one glow (emissive) atlas serve all blocks.
 - Chunk meshing samples loaded neighbouring chunks, so shared boundary faces
   are removed. Missing chunks are treated as unknown/empty and their boundary
   faces are emitted until neighbours load.
-- The game keeps the world in a `VoxelWorld` resource with one mesh entity
-  per chunk. Block edits mark every loaded chunk touching the 3×3×3 cube
+- The game keeps the world in a `VoxelWorld` resource with up to three mesh
+  entities per chunk (one per non-empty render layer). Block edits mark every loaded chunk touching the 3×3×3 cube
   around the block dirty; loading or unloading a chunk marks its 26 loaded
   neighbours dirty (boundary faces and AO depend on them).
 - `TerrainGenerator` is a pure function of seed and chunk position: column
   generation runs on the async compute pool, at most a few jobs at once,
   nearest columns first. Trees are planned per world column, so chunks
   generated independently agree on trees crossing their borders.
+- Terrain = shape (domain-warped continent noise, hills, ridged mountain
+  ranges, river valleys) + climate (temperature cooling with altitude,
+  humidity, a fantasy "magic" field) → biome → column (surface/filler
+  blocks, water, floating island) → 3D cave noise and ore veins. Biomes:
+  ocean, frozen ocean, beach, plains, forest, birch grove, swamp, taiga,
+  tundra, desert, mountains, snowy peaks and the fantasy enchanted grove and
+  mushroom glade; floating sky islands hover above the land.
 - Meshing takes a `ChunkNeighborhood` snapshot (chunk plus one-block border
   from its 26 neighbours) and runs on the async compute pool, nearest dirty
   chunks first; the main thread only uploads finished meshes.

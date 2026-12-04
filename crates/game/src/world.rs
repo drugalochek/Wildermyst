@@ -1,5 +1,6 @@
 //! Runtime voxel world: chunk storage, terrain streaming around the player,
-//! dirty tracking and background meshing (one mesh entity per chunk).
+//! dirty tracking and background meshing (one mesh entity per chunk and
+//! render layer: opaque, cutout, translucent).
 //!
 //! - Every block edit goes through [`VoxelWorld::set_block`], which marks
 //!   the edited chunk — and neighbouring chunks when the block sits on a
@@ -14,11 +15,12 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
+use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use bevy::tasks::futures::check_ready;
 use bevy::tasks::{AsyncComputeTaskPool, Task};
-use voxel_engine::{Chunk, ChunkMap, ChunkNeighborhood, MeshData, TerrainGenerator, mesh_neighborhood};
-use world_core::{BlockId, BlockPos, BlockRegistry, ChunkDimensions, ChunkPos};
+use voxel_engine::{Chunk, ChunkMap, ChunkMesh, ChunkNeighborhood, TerrainGenerator, mesh_neighborhood};
+use world_core::{BlockId, BlockPos, BlockRegistry, ChunkDimensions, ChunkPos, RenderLayer};
 
 use crate::blocks::{BlockRenderAssets, Blocks, PrototypeBlocks};
 use crate::player::FirstPersonController;
@@ -37,14 +39,25 @@ const UNLOAD_MARGIN: i32 = 2;
 const MAX_GENERATION_TASKS: usize = 4;
 const MAX_MESH_TASKS: usize = 12;
 
+/// Mesh entities of one chunk, indexed like [`ChunkMesh::LAYERS`].
+type ChunkEntities = [Option<Entity>; 3];
+
+const fn layer_index(layer: RenderLayer) -> usize {
+    match layer {
+        RenderLayer::Opaque => 0,
+        RenderLayer::Cutout => 1,
+        RenderLayer::Translucent => 2,
+    }
+}
+
 /// Chunk data of the loaded world plus the bookkeeping needed to keep the
 /// rendered chunk meshes in sync with it.
 #[derive(Resource)]
 pub struct VoxelWorld {
     chunks: ChunkMap,
     dirty: BTreeSet<ChunkPos>,
-    entities: HashMap<ChunkPos, Entity>,
-    meshing: HashMap<ChunkPos, Task<MeshData>>,
+    entities: HashMap<ChunkPos, ChunkEntities>,
+    meshing: HashMap<ChunkPos, Task<ChunkMesh>>,
 }
 
 impl VoxelWorld {
@@ -314,30 +327,41 @@ fn remesh_dirty_chunks(
             finished.push((position, data));
         }
     }
-    for (position, data) in finished {
+    for (position, mesh) in finished {
         world.meshing.remove(&position);
-        if data.is_empty() || world.chunks.get(position).is_none() {
-            if let Some(entity) = world.entities.remove(&position) {
-                commands.entity(entity).despawn();
-            }
+        if mesh.is_empty() || world.chunks.get(position).is_none() {
+            despawn_chunk(&mut commands, &mut world.entities, position);
             continue;
         }
-        let mesh = Mesh3d(meshes.add(mesh_from_data(data)));
-        match world.entities.get(&position) {
-            Some(&entity) => {
-                commands.entity(entity).insert(mesh);
+        let origin = dimensions.chunk_origin(position);
+        let transform = Transform::from_xyz(origin.x as f32, origin.y as f32, origin.z as f32);
+        let slots = world.entities.entry(position).or_default();
+        for (layer, data) in mesh.into_layers() {
+            let slot = &mut slots[layer_index(layer)];
+            if data.is_empty() {
+                if let Some(entity) = slot.take() {
+                    commands.entity(entity).despawn();
+                }
+                continue;
             }
-            None => {
-                let origin = dimensions.chunk_origin(position);
-                let entity = commands
-                    .spawn((
-                        Name::new(format!("Chunk {} {} {}", position.x, position.y, position.z)),
-                        mesh,
-                        MeshMaterial3d(render.opaque_material.clone()),
-                        Transform::from_xyz(origin.x as f32, origin.y as f32, origin.z as f32),
-                    ))
-                    .id();
-                world.entities.insert(position, entity);
+            let handle = Mesh3d(meshes.add(mesh_from_data(data)));
+            match *slot {
+                Some(entity) => {
+                    commands.entity(entity).insert(handle);
+                }
+                None => {
+                    let mut entity = commands.spawn((
+                        Name::new(format!("Chunk {} {} {} {layer:?}", position.x, position.y, position.z)),
+                        handle,
+                        MeshMaterial3d(render.material(layer)),
+                        transform,
+                    ));
+                    if layer == RenderLayer::Translucent {
+                        // Water and ice let the light through.
+                        entity.insert(NotShadowCaster);
+                    }
+                    *slot = Some(entity.id());
+                }
             }
         }
     }
@@ -361,10 +385,8 @@ fn remesh_dirty_chunks(
     for position in candidates.into_iter().take(free) {
         world.dirty.remove(&position);
         if world.chunks.get(position).is_none() {
-            // Unloaded (or never existed): drop its mesh right away.
-            if let Some(entity) = world.entities.remove(&position) {
-                commands.entity(entity).despawn();
-            }
+            // Unloaded (or never existed): drop its meshes right away.
+            despawn_chunk(&mut commands, &mut world.entities, position);
             continue;
         }
         let snapshot = ChunkNeighborhood::capture(&world.chunks, position);
@@ -372,6 +394,17 @@ fn remesh_dirty_chunks(
         let atlas = render.atlas;
         let task = pool.spawn(async move { mesh_neighborhood(&snapshot, &registry, &atlas) });
         world.meshing.insert(position, task);
+    }
+}
+
+/// Despawns every mesh entity of `position`.
+fn despawn_chunk(
+    commands: &mut Commands,
+    entities: &mut HashMap<ChunkPos, ChunkEntities>,
+    position: ChunkPos,
+) {
+    for entity in entities.remove(&position).into_iter().flatten().flatten() {
+        commands.entity(entity).despawn();
     }
 }
 

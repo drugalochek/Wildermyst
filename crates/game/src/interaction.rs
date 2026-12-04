@@ -4,10 +4,13 @@
 //! targeted block is outlined by a translucent box. Input systems (mouse
 //! here, touch in `crate::touch`) only *request* actions through
 //! [`BlockActions`]; [`apply_block_actions`] performs them on the world.
+//!
+//! Water is ignored by the ray; plants, water and air can be built over,
+//! and breaking a block also breaks the plant standing on it.
 
 use bevy::prelude::*;
 use bevy::window::{CursorOptions, PrimaryWindow};
-use world_core::{BlockId, BlockPos, CellBox, RaycastHit, raycast};
+use world_core::{BlockId, BlockPos, BlockShape, CellBox, RaycastHit, raycast};
 
 use crate::blocks::{Blocks, PrototypeBlocks};
 use crate::player::{FirstPersonController, cursor_captured, player_aabb, toggle_cursor_grab};
@@ -27,7 +30,7 @@ pub struct BlockActions {
     pub place_block: bool,
 }
 
-/// Block placed by the place action; keys 1–6 select it on desktop.
+/// Block placed by the place action; keys 1–9 and 0 select it on desktop.
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct SelectedBlock(pub BlockId);
 
@@ -58,7 +61,7 @@ pub fn can_place_at(position: BlockPos, shape: CellBox, player_eye: Vec3) -> boo
 }
 
 fn select_default_block(mut commands: Commands, ids: Res<PrototypeBlocks>) {
-    commands.insert_resource(SelectedBlock(ids.granite));
+    commands.insert_resource(SelectedBlock(ids.hotbar()[0]));
 }
 
 fn spawn_target_outline(
@@ -92,14 +95,19 @@ fn mouse_block_actions(
     mut selected: Option<ResMut<SelectedBlock>>,
 ) {
     if let Some(selected) = selected.as_mut() {
-        for (key, block) in [
-            (KeyCode::Digit1, ids.granite),
-            (KeyCode::Digit2, ids.soil),
-            (KeyCode::Digit3, ids.grass_soil),
-            (KeyCode::Digit4, ids.granite_slab),
-            (KeyCode::Digit5, ids.oak_log),
-            (KeyCode::Digit6, ids.oak_leaves),
-        ] {
+        const KEYS: [KeyCode; 10] = [
+            KeyCode::Digit1,
+            KeyCode::Digit2,
+            KeyCode::Digit3,
+            KeyCode::Digit4,
+            KeyCode::Digit5,
+            KeyCode::Digit6,
+            KeyCode::Digit7,
+            KeyCode::Digit8,
+            KeyCode::Digit9,
+            KeyCode::Digit0,
+        ];
+        for (key, block) in KEYS.into_iter().zip(ids.hotbar()) {
             if keys.just_pressed(key) {
                 selected.0 = block;
             }
@@ -138,16 +146,26 @@ pub(crate) fn apply_block_actions(
     let Some(hit) = target.0 else {
         return;
     };
+    let definition_at =
+        |world: &VoxelWorld, p: BlockPos| world.chunks().block_at(p).map(|id| blocks.0.get_or_air(id));
     if requested.break_block {
         world.set_block(hit.block, BlockId::AIR);
+        // A plant cannot float: it goes with the block below it.
+        let above = BlockPos::new(hit.block.x, hit.block.y + 1, hit.block.z);
+        if definition_at(&*world, above).is_some_and(|d| d.shape == BlockShape::Cross) {
+            world.set_block(above, BlockId::AIR);
+        }
         target.0 = None;
     } else if requested.place_block {
-        let (Some(position), Some(selected), Ok(camera)) = (hit.place_position(), selected, camera.single())
-        else {
+        let (Some(selected), Ok(camera)) = (selected, camera.single()) else {
             return;
         };
-        let occupied =
-            world.chunks().block_at(position).is_some_and(|id| !blocks.0.get_or_air(id).is_empty());
+        // Building onto a plant replaces the plant itself.
+        let replace_target = definition_at(&*world, hit.block).is_some_and(|d| d.is_replaceable());
+        let Some(position) = (if replace_target { Some(hit.block) } else { hit.place_position() }) else {
+            return;
+        };
+        let occupied = definition_at(&*world, position).is_some_and(|d| !d.is_replaceable());
         let Some(shape) = blocks.0.get_or_air(selected.0).shape.cell_box() else {
             return;
         };

@@ -4,7 +4,7 @@
 //! (fractal Brownian motion). Built only on [`crate::hash`], so the same
 //! seed produces bit-identical terrain on every platform and build.
 
-use crate::hash::{hash2, mix64, unit_f32};
+use crate::hash::{hash2, hash3, mix64, unit_f32};
 
 /// Quintic fade `6t⁵ − 15t⁴ + 10t³`: continuous first and second
 /// derivatives, so terrain slopes have no visible lattice creases.
@@ -36,6 +36,22 @@ pub fn value_noise_2d(seed: u64, x: f32, z: f32) -> f32 {
         tx,
     );
     lerp(a, b, tz)
+}
+
+/// Smooth 3D value noise in `[-1, 1]` with unit lattice spacing (caves).
+pub fn value_noise_3d(seed: u64, x: f32, y: f32, z: f32) -> f32 {
+    let (x0, y0, z0) = (x.floor(), y.floor(), z.floor());
+    let (ix, iy, iz) = (x0 as i32, y0 as i32, z0 as i32);
+    let (tx, ty, tz) = (fade(x - x0), fade(y - y0), fade(z - z0));
+    let at = |dx: i32, dy: i32, dz: i32| {
+        unit_f32(hash3(seed, ix.wrapping_add(dx), iy.wrapping_add(dy), iz.wrapping_add(dz))) * 2.0 - 1.0
+    };
+    let plane = |dy: i32| {
+        let a = lerp(at(0, dy, 0), at(1, dy, 0), tx);
+        let b = lerp(at(0, dy, 1), at(1, dy, 1), tx);
+        lerp(a, b, tz)
+    };
+    lerp(plane(0), plane(1), ty)
 }
 
 /// Fractal sum of [`value_noise_2d`] octaves.
@@ -79,11 +95,44 @@ impl Fbm {
         }
         sum / norm
     }
+
+    /// 3D variant of [`Fbm::sample`] (same octave seeds and weights).
+    pub fn sample3(&self, x: f32, y: f32, z: f32) -> f32 {
+        let mut sum = 0.0;
+        let mut norm = 0.0;
+        let mut amplitude = 1.0;
+        let mut frequency = self.frequency;
+        for octave in 0..self.octaves.max(1) {
+            let seed = mix64(self.seed ^ u64::from(octave).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+            sum += amplitude * value_noise_3d(seed, x * frequency, y * frequency, z * frequency);
+            norm += amplitude;
+            amplitude *= self.gain;
+            frequency *= self.lacunarity;
+        }
+        sum / norm
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn noise_3d_is_smooth_bounded_and_varies_along_y() {
+        let fbm = Fbm::new(9, 1.0 / 16.0).with_octaves(2);
+        let mut prev = fbm.sample3(3.5, 0.0, -7.25);
+        let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+        for i in 1..2000 {
+            let y = i as f32 * 0.25;
+            let v = fbm.sample3(3.5, y, -7.25);
+            assert!((-1.0..=1.0).contains(&v));
+            assert!((v - prev).abs() < 0.2, "jump at {y}");
+            (lo, hi) = (lo.min(v), hi.max(v));
+            prev = v;
+        }
+        assert!(hi - lo > 0.5, "too flat: {lo}..{hi}");
+        assert_eq!(value_noise_3d(4, 1.0, 2.0, 3.0), value_noise_3d(4, 1.0, 2.0, 3.0));
+    }
 
     #[test]
     fn noise_is_deterministic_and_seeded() {

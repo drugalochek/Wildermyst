@@ -12,11 +12,15 @@ pub mod terrain;
 pub mod texture;
 
 pub use atlas::{AtlasLayout, UvRect};
-pub use block_mesher::{mesh_block, mesh_block_shaded, visible_faces};
+pub use block_mesher::{
+    LIQUID_SURFACE, mesh_block, mesh_block_shaded, mesh_box_shaded, mesh_cross, mesh_liquid, visible_faces,
+};
 pub use chunk::{
     AO_LEVELS, Chunk, ChunkDimensionsMismatch, ChunkMap, ChunkNeighborhood, ao_level, mesh_chunk,
     mesh_neighborhood,
 };
-pub use mesh::MeshData;
-pub use terrain::{TerrainGenerator, TerrainPalette};
-pub use texture::{GeneratedAtlas, RgbaImage, TileStyle, generate_atlas, generate_tile};
+pub use mesh::{ChunkMesh, MeshData};
+pub use terrain::{Biome, Climate, Column, SEA_LEVEL, TerrainGenerator, TerrainPalette};
+pub use texture::{
+    GeneratedAtlas, RgbaImage, TileAlpha, TileStyle, generate_atlas, generate_glow_tile, generate_tile,
+};
