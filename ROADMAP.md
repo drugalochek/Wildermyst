@@ -26,19 +26,27 @@
 ## Stage 3: world generation and streaming
 
 - [x] Smooth deterministic multi-octave terrain noise (hills, plains, rocky slopes).
-- [ ] Biomes.
+- [x] Climate-driven biomes (oceans, beaches, plains, forests, swamps, taiga,
+  tundra, desert, mountains, snowy peaks, enchanted grove, mushroom glade).
 - [x] Trees that cross chunk borders deterministically.
-- [ ] Caves, structures, grass/flower plants and water systems.
+- [x] Caves (3D noise tunnels and caverns), ore veins, deep stone layer.
+- [x] Grass, ferns, flowers, mushrooms and glowcaps; birch, spruce, mystwood,
+  giant mushrooms and cacti.
+- [x] Sea-level oceans, river valleys, swamps, ice; swimming.
+- [x] Floating sky islands.
+- [ ] Structures (ruins, villages) and flowing water.
 - [x] Camera-centred chunk column streaming with job limits and unload hysteresis.
-- [ ] Persistence of edited chunks across unload.
+- [x] Persistence of edited chunks across unload (edit log re-applied to
+  regenerated chunks).
 - [ ] LOD and distance-aware update scheduling.
 
 ## Visual stage (shader-pack look)
 
 - [x] Distance fog matched to the sky, warm sun tint.
-- [ ] Cutout plants (grass, flowers) and translucent leaves.
+- [x] Cutout plants and leaves, translucent water and ice, glowing blocks.
 - [ ] Higher-resolution hand-crafted textures with normal maps.
-- [ ] Bloom, sky gradient/atmosphere, water reflections, SSAO (desktop profile).
+- [x] Day/night cycle: moving sun and moon light, sky, fog and ambient colours.
+- [ ] Bloom, sky gradient/atmosphere, stars, water reflections, SSAO (desktop profile).
 - [ ] Mobile graphics profile that keeps the cheap subset.
 
 ## Stage 4: gameplay and platforms
@@ -46,5 +54,8 @@
 - [ ] Shared PC controls with sensitivity and key rebinding.
 - [x] Basic Android touch controls (virtual stick + look drag).
 - [ ] Mobile graphics/memory profiles.
-- [ ] Inventory, crafting, survival systems and persistence.
+- [x] World saves: versioned binary format with a block-key palette,
+  autosave, save on exit / Android suspend, safe atomic writes.
+- [ ] Crosshair / HUD, hotbar display.
+- [ ] Inventory, crafting, survival systems; inventory in saves.
 - [ ] Performance profiling and release builds for Windows and Android.

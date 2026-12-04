@@ -5,6 +5,7 @@ pub mod environment;
 pub mod interaction;
 pub mod player;
 pub mod render_bridge;
+pub mod save;
 pub mod touch;
 pub mod world;
 
@@ -23,6 +24,7 @@ impl Plugin for WildermystPlugin {
             interaction::InteractionPlugin,
             touch::TouchControlsPlugin,
             environment::EnvironmentPlugin,
+            save::SavePlugin,
         ));
     }
 }

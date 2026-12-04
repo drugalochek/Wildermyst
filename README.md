@@ -43,11 +43,14 @@ Desktop:
 - Left mouse button: capture mouse (Escape releases it).
 - Mouse: look around.
 - WASD: move; Left Ctrl: sprint.
-- Space: jump (walking) / fly up (flying); Left Shift: fly down.
+- Space: jump (walking) / swim up (in water) / fly up (flying); Left Shift:
+  fly down.
 - F: switch between walking (gravity and collision) and flying (no collision).
 - Left click: break the outlined block; right click: place a block.
-- 1–6: choose the block to place (granite, loam, grassy loam, granite slab,
-  oak log, oak leaves).
+- 1–9, 0: choose the block to place (granite, loam, grassy loam, granite
+  slab, oak log, oak leaves, sand, sandstone, glow crystal, poppy).
+- F5: save now (the game also saves every minute and on exit).
+- T (hold): speed time up 60× to see sunsets and nights.
 
 Phones and tablets (Android):
 
@@ -63,9 +66,38 @@ the player.
 
 ## World
 
-The world is generated from a fixed seed: rolling hills and plains, grass
-over loam over granite, bare rock on steep slopes and oak trees. Terrain
+The world is generated from a fixed seed. Continent, mountain and river noise
+shape the land; temperature, humidity and a "magic" field pick the biome: oceans and frozen seas,
+sandy beaches, plains with flowers, oak and birch forests, swamps, spruce
+taiga, tundra, deserts with cacti, rocky mountains and snowy peaks, plus the
+fantasy enchanted grove (glowing mystwood) and mushroom glade (giant
+mushrooms, glowcaps). Rivers cut through the land, caves and ore veins (coal,
+iron, gold, glowing crystal) run underground, and floating sky islands hover
+above the hills. Water and ice are translucent; you can swim. Terrain
 columns are generated and meshed in the background around the player (view
 radius 8 chunks on desktop, 5 on Android) and faded into the sky with
-distance fog. Block faces get per-vertex ambient occlusion. Edits are kept
-while their chunks stay loaded; saving comes in a later stage.
+distance fog. Block faces get per-vertex ambient occlusion.
+
+A full day lasts 20 minutes: the sun rises in the east and sets in the west,
+the sky, fog and ambient light change colour with it, and at night a dim
+blue moonlight remains (glowing blocks stand out).
+
+## Saves
+
+The world is saved automatically every minute, with F5, when the window is
+closed and when the Android app goes to the background. Only what the player
+changed is stored (the terrain is regenerated from the seed), together with
+the time of day and the player's position, view and walking/flying mode.
+Edits survive walking away: unloaded chunks get them back when they are
+generated again.
+
+| Platform | Save file |
+| --- | --- |
+| Windows | `%APPDATA%\Wildermyst\world.wmsave` |
+| Linux | `$XDG_DATA_HOME/wildermyst/world.wmsave` (`~/.local/share/...`) |
+| macOS | `~/Library/Application Support/Wildermyst/world.wmsave` |
+| Android | app-internal storage (removed with the app or "Clear data") |
+
+Set `WILDERMYST_SAVE_DIR` to use another folder. Delete the file to start a
+new world. A save that cannot be read is renamed to `world.wmsave.bad` and a
+new world starts, so it is never overwritten.

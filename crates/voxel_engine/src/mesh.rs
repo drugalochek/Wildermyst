@@ -4,6 +4,8 @@
 //! `Mesh` once. Keeping this type engine-agnostic lets meshing run in
 //! background tasks and be unit-tested without a GPU.
 
+use world_core::RenderLayer;
+
 /// Indexed triangle-list geometry with per-vertex position, normal, UV and
 /// linear RGBA colour (used as a light multiplier: ambient occlusion).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -110,6 +112,63 @@ impl MeshData {
             return Err(format!("index {bad} out of range ({n} vertices)"));
         }
         Ok(())
+    }
+}
+
+/// The three render layers of one chunk: opaque geometry, alpha-tested
+/// geometry (leaves, plants) and blended geometry (water, ice).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChunkMesh {
+    pub opaque: MeshData,
+    pub cutout: MeshData,
+    pub translucent: MeshData,
+}
+
+impl ChunkMesh {
+    /// Layer order used by [`ChunkMesh::into_layers`].
+    pub const LAYERS: [RenderLayer; 3] = [RenderLayer::Opaque, RenderLayer::Cutout, RenderLayer::Translucent];
+
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn layer(&self, layer: RenderLayer) -> &MeshData {
+        match layer {
+            RenderLayer::Opaque => &self.opaque,
+            RenderLayer::Cutout => &self.cutout,
+            RenderLayer::Translucent => &self.translucent,
+        }
+    }
+
+    pub fn layer_mut(&mut self, layer: RenderLayer) -> &mut MeshData {
+        match layer {
+            RenderLayer::Opaque => &mut self.opaque,
+            RenderLayer::Cutout => &mut self.cutout,
+            RenderLayer::Translucent => &mut self.translucent,
+        }
+    }
+
+    /// Layers in [`ChunkMesh::LAYERS`] order.
+    pub fn into_layers(self) -> [(RenderLayer, MeshData); 3] {
+        [
+            (RenderLayer::Opaque, self.opaque),
+            (RenderLayer::Cutout, self.cutout),
+            (RenderLayer::Translucent, self.translucent),
+        ]
+    }
+
+    pub fn triangle_count(&self) -> usize {
+        self.opaque.triangle_count() + self.cutout.triangle_count() + self.translucent.triangle_count()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.opaque.is_empty() && self.cutout.is_empty() && self.translucent.is_empty()
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        self.opaque.validate()?;
+        self.cutout.validate()?;
+        self.translucent.validate()
     }
 }
 

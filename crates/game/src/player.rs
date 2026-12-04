@@ -2,7 +2,8 @@
 //!
 //! Two movement modes share the same camera and look controls:
 //! - **walking**: gravity, jumping and voxel collision (the player is a
-//!   0.6 × 1.8 block box resolved by `world_core::move_aabb`);
+//!   0.6 × 1.8 block box resolved by `world_core::move_aabb`); in water the
+//!   player sinks slowly, moves slower and swims up while jump is held;
 //! - **flying**: free flight without collision, handy for building and
 //!   inspecting the world.
 //!
@@ -13,7 +14,8 @@ use std::f32::consts::FRAC_PI_2;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
-use world_core::{Aabb, move_aabb};
+use voxel_engine::terrain::{MAX_SURFACE_Y, TREE_MAX_HEIGHT, WORLD_BOTTOM_Y};
+use world_core::{Aabb, BlockPos, CellBox, move_aabb};
 
 use crate::blocks::Blocks;
 use crate::touch::TouchControls;
@@ -72,24 +74,41 @@ pub const TERMINAL_SPEED: f32 = 60.0;
 /// Speed multiplier while sprinting in walking mode.
 pub const WALK_SPRINT_MULTIPLIER: f32 = 1.6;
 /// Falling below this height respawns the player.
-pub const RESPAWN_BELOW_Y: f32 = -48.0;
+pub const RESPAWN_BELOW_Y: f32 = WORLD_BOTTOM_Y as f32 - 16.0;
+/// Gravity multiplier while in water.
+pub const WATER_GRAVITY_SCALE: f32 = 0.2;
+/// Fastest sinking speed in water, blocks/s.
+pub const WATER_SINK_SPEED: f32 = 2.0;
+/// Upward speed while swimming (jump held in water), blocks/s.
+pub const SWIM_UP_SPEED: f32 = 4.2;
+/// Horizontal speed multiplier in water.
+pub const WATER_SPEED_SCALE: f32 = 0.55;
+/// Probe height above the feet: water there counts as swimming.
+const SWIM_DEPTH: f32 = 0.1;
 /// Eye position on a floor whose top is at y = 1 (reference for tests).
 pub const SPAWN_EYE: Vec3 = Vec3::new(0.5, 1.0 + EYE_HEIGHT, 6.0);
 /// Where the camera waits, high above the spawn column, until the terrain
-/// there has been generated.
-pub const INITIAL_EYE: Vec3 = Vec3::new(0.5, 72.0, 0.5);
+/// there has been generated (x/z are replaced by the chosen spawn column).
+pub const INITIAL_EYE: Vec3 = Vec3::new(0.5, (MAX_SURFACE_Y - 20) as f32, 0.5);
 
-/// Spawn location on the ground; found once the spawn column is loaded.
+/// Where the player starts: on the ground of a chosen column (new world)
+/// or exactly where they left (loaded save, `restored`).
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct SpawnPoint {
     pub eye: Vec3,
-    /// The player has been put on the ground at least once.
+    /// Initial view angles.
+    pub yaw: f32,
+    pub pitch: f32,
+    /// `eye` comes from a save: keep it instead of searching the ground
+    /// (unless the spot has been filled with blocks).
+    pub restored: bool,
+    /// The player has been put into the world at least once.
     pub placed: bool,
 }
 
 impl Default for SpawnPoint {
     fn default() -> Self {
-        SpawnPoint { eye: INITIAL_EYE, placed: false }
+        SpawnPoint { eye: INITIAL_EYE, yaw: 0.0, pitch: -0.25, restored: false, placed: false }
     }
 }
 
@@ -114,11 +133,32 @@ pub struct PlayerBody {
     pub vertical_velocity: f32,
     /// Standing on a solid surface (set by the last walking step).
     pub on_ground: bool,
+    /// Pushed against a wall horizontally (set by the last walking step);
+    /// lets a swimmer climb out onto the shore.
+    pub touching_wall: bool,
 }
 
 /// Collision box of a player whose eyes are at `eye`.
 pub fn player_aabb(eye: Vec3) -> Aabb {
     Aabb::from_feet([eye.x, eye.y - EYE_HEIGHT, eye.z], PLAYER_WIDTH, PLAYER_HEIGHT)
+}
+
+/// Whether `aabb` intersects the collision box of any block.
+///
+/// The box is shrunk by a small tolerance first, so a player standing exactly
+/// on (or touching) a block is not reported as stuck because of float rounding.
+pub fn overlaps_solid(aabb: &Aabb, solid: impl Fn(BlockPos) -> Option<CellBox>) -> bool {
+    const TOLERANCE: f32 = 1e-3;
+    let aabb = &Aabb { min: aabb.min.map(|v| v + TOLERANCE), max: aabb.max.map(|v| v - TOLERANCE) };
+    let range = |axis: usize| aabb.min[axis].floor() as i32..=(aabb.max[axis].ceil() as i32 - 1);
+    range(1).any(|y| {
+        range(2).any(|z| {
+            range(0).any(|x| {
+                let cell = BlockPos::new(x, y, z);
+                solid(cell).is_some_and(|shape| Aabb::of_cell(cell, shape).intersects(aabb))
+            })
+        })
+    })
 }
 
 impl FirstPersonController {
@@ -161,7 +201,7 @@ impl Plugin for PlayerPlugin {
         app.init_resource::<ControlSettings>()
             .init_resource::<MovementMode>()
             .init_resource::<SpawnPoint>()
-            .add_systems(Startup, spawn_player_camera)
+            .add_systems(Startup, (choose_spawn_column, spawn_player_camera).chain())
             .add_systems(
                 Update,
                 (
@@ -177,10 +217,23 @@ impl Plugin for PlayerPlugin {
     }
 }
 
-fn spawn_player_camera(mut commands: Commands, settings: Res<ControlSettings>) {
+/// Picks a dry, open spawn column near the world origin (no water, trees
+/// or floating island overhead).
+fn choose_spawn_column(streaming: Res<TerrainStreaming>, mut spawn: ResMut<SpawnPoint>) {
+    if spawn.restored {
+        info!("continuing at {:?}", spawn.eye);
+        return;
+    }
+    let (x, ground, z) = streaming.generator().find_spawn(0, 0);
+    spawn.eye = Vec3::new(x as f32 + 0.5, (ground + 12).max(INITIAL_EYE.y as i32) as f32, z as f32 + 0.5);
+    info!("spawn column ({x}, {z}), ground at y = {ground}");
+}
+
+fn spawn_player_camera(mut commands: Commands, settings: Res<ControlSettings>, spawn: Res<SpawnPoint>) {
     // Slightly downward view over the landscape; moved onto the ground by
     // `place_player_at_spawn` once the terrain below exists.
-    let controller = FirstPersonController { yaw: 0.0, pitch: -0.25 };
+    let controller =
+        FirstPersonController { yaw: spawn.yaw, pitch: spawn.pitch.clamp(-MAX_PITCH, MAX_PITCH) };
     commands.spawn((
         Name::new("Player Camera"),
         Camera3d::default(),
@@ -189,7 +242,7 @@ fn spawn_player_camera(mut commands: Commands, settings: Res<ControlSettings>) {
             near: 0.05,
             ..default()
         }),
-        Transform::from_translation(INITIAL_EYE).with_rotation(controller.rotation()),
+        Transform::from_translation(spawn.eye).with_rotation(controller.rotation()),
         controller,
         PlayerBody::default(),
         crate::environment::distance_fog(VIEW_RADIUS),
@@ -200,7 +253,8 @@ fn spawn_player_camera(mut commands: Commands, settings: Res<ControlSettings>) {
 }
 
 /// Puts the player on top of the highest solid block of the spawn column as
-/// soon as that column has been generated.
+/// soon as that column has been generated. A restored position is kept as
+/// it is, unless blocks now occupy it.
 fn place_player_at_spawn(
     world: Res<VoxelWorld>,
     blocks: Res<Blocks>,
@@ -211,9 +265,23 @@ fn place_player_at_spawn(
     if spawn.placed || !streaming.is_loaded_at(spawn.eye) {
         return;
     }
+    if spawn.restored {
+        let solid = |cell| world.chunks().collision_box_at(&blocks.0, cell);
+        if !overlaps_solid(&player_aabb(spawn.eye), solid) {
+            spawn.placed = true;
+            for (mut transform, mut body) in &mut player {
+                transform.translation = spawn.eye;
+                *body = PlayerBody::default();
+            }
+            info!("restored at {:?}", spawn.eye);
+            return;
+        }
+        warn!("saved position {:?} is inside blocks; moving to the surface", spawn.eye);
+        spawn.restored = false;
+    }
     let (x, z) = (spawn.eye.x.floor() as i32, spawn.eye.z.floor() as i32);
-    let top = voxel_engine::terrain::MAX_SURFACE_Y + voxel_engine::terrain::TREE_MAX_HEIGHT + 2;
-    let Some(ground) = world.top_solid_y(&blocks.0, x, z, top, voxel_engine::terrain::WORLD_BOTTOM_Y) else {
+    let top = MAX_SURFACE_Y + TREE_MAX_HEIGHT + 2;
+    let Some(ground) = world.top_solid_y(&blocks.0, x, z, top, WORLD_BOTTOM_Y) else {
         return;
     };
     spawn.eye = Vec3::new(spawn.eye.x, ground as f32 + 1.0 + EYE_HEIGHT, spawn.eye.z);
@@ -305,25 +373,49 @@ fn fly_movement(
     }
 }
 
-/// One walking step: horizontal input, gravity, jumping and collision.
+/// Movement input of one walking step.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct WalkInput {
+    /// Desired horizontal velocity, blocks/s.
+    pub horizontal_velocity: Vec3,
+    /// Jump (or swim up in water) is held.
+    pub jump: bool,
+    /// The player's feet are in a liquid.
+    pub in_water: bool,
+}
+
+/// One walking step: horizontal input, gravity, jumping, swimming and
+/// collision.
 ///
 /// Returns the new eye position and body state. `shape_at` is the world's
 /// collision query (see `ChunkMap::collision_box_at`).
 pub fn walk_step(
     eye: Vec3,
     mut body: PlayerBody,
-    horizontal_velocity: Vec3,
-    jump: bool,
+    input: WalkInput,
     dt: f32,
     shape_at: impl FnMut(world_core::BlockPos) -> Option<world_core::CellBox>,
 ) -> (Vec3, PlayerBody) {
-    if jump && body.on_ground {
-        body.vertical_velocity = JUMP_SPEED;
+    let mut horizontal_velocity = input.horizontal_velocity;
+    if input.in_water {
+        horizontal_velocity *= WATER_SPEED_SCALE;
+        body.vertical_velocity = if input.jump && body.touching_wall {
+            JUMP_SPEED
+        } else if input.jump {
+            SWIM_UP_SPEED
+        } else {
+            (body.vertical_velocity - GRAVITY * WATER_GRAVITY_SCALE * dt).max(-WATER_SINK_SPEED)
+        };
+    } else {
+        if input.jump && body.on_ground {
+            body.vertical_velocity = JUMP_SPEED;
+        }
+        body.vertical_velocity = (body.vertical_velocity - GRAVITY * dt).max(-TERMINAL_SPEED);
     }
-    body.vertical_velocity = (body.vertical_velocity - GRAVITY * dt).max(-TERMINAL_SPEED);
     let delta = [horizontal_velocity.x * dt, body.vertical_velocity * dt, horizontal_velocity.z * dt];
     let result = move_aabb(player_aabb(eye), delta, shape_at);
     body.on_ground = result.landed(delta);
+    body.touching_wall = result.blocked[0] || result.blocked[2];
     if result.blocked[1] {
         body.vertical_velocity = 0.0;
     }
@@ -353,8 +445,17 @@ fn walk_movement(
         if !streaming.is_loaded_at(transform.translation) {
             continue;
         }
-        let velocity = world_direction(intent, controller.yaw) * settings.walk_speed * sprint;
-        let (eye, next) = walk_step(transform.translation, *body, velocity, jump, dt, |position| {
+        let probe = transform.translation - Vec3::Y * (EYE_HEIGHT - SWIM_DEPTH);
+        let in_water = world
+            .chunks()
+            .block_at(crate::world::block_containing(probe))
+            .is_some_and(|id| blocks.0.get_or_air(id).fluid);
+        let input = WalkInput {
+            horizontal_velocity: world_direction(intent, controller.yaw) * settings.walk_speed * sprint,
+            jump,
+            in_water,
+        };
+        let (eye, next) = walk_step(transform.translation, *body, input, dt, |position| {
             world.chunks().collision_box_at(&blocks.0, position)
         });
         transform.translation = eye;
@@ -400,7 +501,7 @@ mod tests {
         let mut eye = SPAWN_EYE + Vec3::Y * 3.0;
         let mut body = PlayerBody::default();
         for _ in 0..120 {
-            (eye, body) = walk_step(eye, body, Vec3::ZERO, false, 1.0 / 60.0, platform);
+            (eye, body) = walk_step(eye, body, WalkInput::default(), 1.0 / 60.0, platform);
         }
         assert!(body.on_ground);
         let feet = eye.y - EYE_HEIGHT;
@@ -408,10 +509,10 @@ mod tests {
 
         // Jump: rises about JUMP_SPEED² / 2g ≈ 1.29 blocks, then lands again.
         let mut peak = feet;
-        (eye, body) = walk_step(eye, body, Vec3::ZERO, true, 1.0 / 60.0, platform);
+        (eye, body) = walk_step(eye, body, WalkInput { jump: true, ..default() }, 1.0 / 60.0, platform);
         assert!(!body.on_ground);
         for _ in 0..120 {
-            (eye, body) = walk_step(eye, body, Vec3::ZERO, false, 1.0 / 60.0, platform);
+            (eye, body) = walk_step(eye, body, WalkInput::default(), 1.0 / 60.0, platform);
             peak = peak.max(eye.y - EYE_HEIGHT);
         }
         assert!(body.on_ground);
@@ -424,10 +525,48 @@ mod tests {
         let mut eye = Vec3::new(0.5, 1.0 + EYE_HEIGHT + 0.001, 0.5);
         let mut body = PlayerBody::default();
         for _ in 0..120 {
-            (eye, body) = walk_step(eye, body, Vec3::new(0.0, 0.0, 6.0), false, 1.0 / 60.0, wall);
+            (eye, body) = walk_step(
+                eye,
+                body,
+                WalkInput { horizontal_velocity: Vec3::new(0.0, 0.0, 6.0), ..default() },
+                1.0 / 60.0,
+                wall,
+            );
         }
         assert!(player_aabb(eye).max[2] <= 3.0, "walked into the wall: {eye}");
         assert!(eye.z > 2.5, "should reach the wall: {eye}");
+    }
+
+    #[test]
+    fn water_slows_sinking_and_allows_swimming_up() {
+        let open = |_: world_core::BlockPos| None;
+        let water = WalkInput { in_water: true, ..default() };
+        let (mut eye, mut body) = (Vec3::new(0.5, 10.0, 0.5), PlayerBody::default());
+        for _ in 0..120 {
+            (eye, body) = walk_step(eye, body, water, 1.0 / 60.0, open);
+        }
+        assert!((body.vertical_velocity + WATER_SINK_SPEED).abs() < 1e-4, "{}", body.vertical_velocity);
+        assert!(eye.y > 10.0 - 2.0 * WATER_SINK_SPEED - 0.01, "sank too fast: {eye}");
+
+        let swim = WalkInput { jump: true, ..water };
+        let start = eye.y;
+        for _ in 0..60 {
+            (eye, body) = walk_step(eye, body, swim, 1.0 / 60.0, open);
+        }
+        assert!((eye.y - start - SWIM_UP_SPEED).abs() < 0.05, "swam {}", eye.y - start);
+    }
+
+    #[test]
+    fn restored_position_inside_blocks_is_detected() {
+        let floor = |p: BlockPos| (p.y == 0).then_some(CellBox::UNIT);
+        // Standing on the floor (feet at y = 1) touches nothing.
+        assert!(!overlaps_solid(&player_aabb(SPAWN_EYE), floor));
+        // Sunk 0.5 blocks into it.
+        assert!(overlaps_solid(&player_aabb(SPAWN_EYE - Vec3::Y * 0.5), floor));
+        // A pillar next to the player only counts once the boxes overlap.
+        let pillar = |p: BlockPos| (p.x == 1 && p.z == 6).then_some(CellBox::UNIT);
+        assert!(!overlaps_solid(&player_aabb(Vec3::new(0.69, 5.0, 6.5)), pillar));
+        assert!(overlaps_solid(&player_aabb(Vec3::new(0.75, 5.0, 6.5)), pillar));
     }
 
     #[test]

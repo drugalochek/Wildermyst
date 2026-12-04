@@ -52,6 +52,8 @@ impl BlockRegistry {
             render_layer: RenderLayer::Translucent,
             textures: BlockFaceTextures::uniform(TextureSlot(0)),
             solid: false,
+            cull_same: false,
+            fluid: false,
         };
         BlockRegistry { definitions: vec![air], by_key: HashMap::from([(air_key, BlockId::AIR)]) }
     }
