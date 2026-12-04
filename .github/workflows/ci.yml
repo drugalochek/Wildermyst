@@ -15,6 +15,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
       - name: Install system dependencies
         run: |
           sudo apt-get update
@@ -29,11 +30,11 @@ jobs:
             libxrandr-dev \
             libxi-dev \
             pkg-config
-      - name: Format workspace
-        run: cargo fmt --all
       - name: Verify formatting
         run: cargo fmt --all -- --check
       - name: Run tests
         run: cargo test --workspace
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Check workspace
         run: cargo check --workspace
