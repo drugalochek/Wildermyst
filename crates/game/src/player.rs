@@ -336,8 +336,7 @@ fn walk_movement(
     settings: Res<ControlSettings>,
     mode: Res<MovementMode>,
     touch: Res<TouchControls>,
-    (world, blocks): (Res<VoxelWorld>, Res<Blocks>),
-    (streaming, spawn): (Res<TerrainStreaming>, Res<SpawnPoint>),
+    (world, blocks, streaming, spawn): (Res<VoxelWorld>, Res<Blocks>, Res<TerrainStreaming>, Res<SpawnPoint>),
     mut player: Query<(&FirstPersonController, &mut Transform, &mut PlayerBody)>,
 ) {
     if *mode != MovementMode::Walking || !spawn.placed {
