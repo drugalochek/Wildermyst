@@ -149,10 +149,7 @@ pub fn player_aabb(eye: Vec3) -> Aabb {
 /// on (or touching) a block is not reported as stuck because of float rounding.
 pub fn overlaps_solid(aabb: &Aabb, solid: impl Fn(BlockPos) -> Option<CellBox>) -> bool {
     const TOLERANCE: f32 = 1e-3;
-    let aabb = &Aabb {
-        min: aabb.min.map(|v| v + TOLERANCE),
-        max: aabb.max.map(|v| v - TOLERANCE),
-    };
+    let aabb = &Aabb { min: aabb.min.map(|v| v + TOLERANCE), max: aabb.max.map(|v| v - TOLERANCE) };
     let range = |axis: usize| aabb.min[axis].floor() as i32..=(aabb.max[axis].ceil() as i32 - 1);
     range(1).any(|y| {
         range(2).any(|z| {
