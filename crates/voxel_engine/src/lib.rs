@@ -143,6 +143,176 @@ fn coordinate_hash(seed: u64, x: i32, z: i32) -> u64 {
     value ^ (value >> 31)
 }
 
+/// One vertex in a chunk mesh. Block identity is retained for material selection.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VoxelVertex {
+    pub position: [f32; 3],
+    pub normal: [f32; 3],
+    pub block: BlockKind,
+}
+
+/// Indexed triangle mesh produced from a chunk.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChunkMesh {
+    pub vertices: Vec<VoxelVertex>,
+    pub indices: Vec<u32>,
+}
+
+impl ChunkMesh {
+    pub fn is_empty(&self) -> bool {
+        self.indices.is_empty()
+    }
+
+    pub fn quad_count(&self) -> usize {
+        self.indices.len() / 6
+    }
+}
+
+/// Builds a greedy surface mesh. Hidden faces are discarded and coplanar faces
+/// of the same block type are merged into rectangles.
+pub fn greedy_mesh(chunk: &Chunk) -> ChunkMesh {
+    let dimensions = chunk.dimensions();
+    let dims = [dimensions.x as usize, dimensions.y as usize, dimensions.z as usize];
+    let mut mesh = ChunkMesh::default();
+
+    for axis in 0..3 {
+        let u_axis = (axis + 1) % 3;
+        let v_axis = (axis + 2) % 3;
+        let mut mask = vec![None; dims[u_axis] * dims[v_axis]];
+
+        for slice in 0..dims[axis] {
+            for sign in [-1_i32, 1_i32] {
+                mask.fill(None);
+
+                for v in 0..dims[v_axis] {
+                    for u in 0..dims[u_axis] {
+                        let mut position = [0_usize; 3];
+                        position[axis] = slice;
+                        position[u_axis] = u;
+                        position[v_axis] = v;
+
+                        let block = chunk
+                            .get(position[0] as u32, position[1] as u32, position[2] as u32)
+                            .unwrap_or(BlockKind::Air);
+                        if !block.is_solid() {
+                            continue;
+                        }
+
+                        let neighbor_axis = position[axis] as i32 + sign;
+                        let neighbor_is_solid = if neighbor_axis < 0
+                            || neighbor_axis >= dims[axis] as i32
+                        {
+                            false
+                        } else {
+                            position[axis] = neighbor_axis as usize;
+                            chunk
+                                .get(
+                                    position[0] as u32,
+                                    position[1] as u32,
+                                    position[2] as u32,
+                                )
+                                .is_some_and(BlockKind::is_solid)
+                        };
+
+                        if !neighbor_is_solid {
+                            mask[v * dims[u_axis] + u] = Some(block);
+                        }
+                    }
+                }
+
+                for v in 0..dims[v_axis] {
+                    let mut u = 0;
+                    while u < dims[u_axis] {
+                        let Some(block) = mask[v * dims[u_axis] + u] else {
+                            u += 1;
+                            continue;
+                        };
+
+                        let mut width = 1;
+                        while u + width < dims[u_axis]
+                            && mask[v * dims[u_axis] + u + width] == Some(block)
+                        {
+                            width += 1;
+                        }
+
+                        let mut height = 1;
+                        'height: while v + height < dims[v_axis] {
+                            for offset in 0..width {
+                                if mask[(v + height) * dims[u_axis] + u + offset] != Some(block) {
+                                    break 'height;
+                                }
+                            }
+                            height += 1;
+                        }
+
+                        let plane = if sign > 0 { slice + 1 } else { slice };
+                        let mut origin = [0.0_f32; 3];
+                        origin[axis] = plane as f32;
+                        origin[u_axis] = u as f32;
+                        origin[v_axis] = v as f32;
+
+                        let mut u_extent = [0.0_f32; 3];
+                        u_extent[u_axis] = width as f32;
+                        let mut v_extent = [0.0_f32; 3];
+                        v_extent[v_axis] = height as f32;
+
+                        let mut corners = [
+                            origin,
+                            [
+                                origin[0] + u_extent[0],
+                                origin[1] + u_extent[1],
+                                origin[2] + u_extent[2],
+                            ],
+                            [
+                                origin[0] + u_extent[0] + v_extent[0],
+                                origin[1] + u_extent[1] + v_extent[1],
+                                origin[2] + u_extent[2] + v_extent[2],
+                            ],
+                            [
+                                origin[0] + v_extent[0],
+                                origin[1] + v_extent[1],
+                                origin[2] + v_extent[2],
+                            ],
+                        ];
+
+                        if sign < 0 {
+                            corners.swap(1, 3);
+                        }
+
+                        let mut normal = [0.0_f32; 3];
+                        normal[axis] = sign as f32;
+                        let first = mesh.vertices.len() as u32;
+                        for position in corners {
+                            mesh.vertices.push(VoxelVertex {
+                                position,
+                                normal,
+                                block,
+                            });
+                        }
+                        mesh.indices.extend_from_slice(&[
+                            first,
+                            first + 1,
+                            first + 2,
+                            first,
+                            first + 2,
+                            first + 3,
+                        ]);
+
+                        for row in 0..height {
+                            for column in 0..width {
+                                mask[(v + row) * dims[u_axis] + u + column] = None;
+                            }
+                        }
+                        u += width;
+                    }
+                }
+            }
+        }
+    }
+
+    mesh
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
