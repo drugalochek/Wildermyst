@@ -41,13 +41,27 @@ pub fn mesh_block(
     atlas: &AtlasLayout,
     out: &mut MeshData,
 ) {
+    mesh_block_shaded(def, origin, visible, atlas, out, |_, _| 1.0);
+}
+
+/// Like [`mesh_block`]; `shade(face, corner)` returns the brightness of the
+/// face corner at cell-local position `corner` (ambient occlusion).
+pub fn mesh_block_shaded(
+    def: &BlockDefinition,
+    origin: [f32; 3],
+    visible: FaceMask,
+    atlas: &AtlasLayout,
+    out: &mut MeshData,
+    mut shade: impl FnMut(BlockFace, [f32; 3]) -> f32,
+) {
     let Some(cell) = def.shape.cell_box() else {
         return;
     };
     for face in visible.iter() {
         let (corners, uvs) = face_quad(face, cell, atlas.uv_rect(def.textures.get(face)));
+        let shades = corners.map(|corner| shade(face, corner));
         let corners = corners.map(|[x, y, z]| [x + origin[0], y + origin[1], z + origin[2]]);
-        out.push_quad(corners, face.normal_f32(), uvs);
+        out.push_quad_shaded(corners, face.normal_f32(), uvs, shades);
     }
 }
 

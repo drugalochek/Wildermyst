@@ -1,10 +1,10 @@
 //! Bevy application layer for Wildermyst.
 
 pub mod blocks;
+pub mod environment;
 pub mod interaction;
 pub mod player;
 pub mod render_bridge;
-pub mod showcase;
 pub mod touch;
 pub mod world;
 
@@ -22,7 +22,7 @@ impl Plugin for WildermystPlugin {
             player::PlayerPlugin,
             interaction::InteractionPlugin,
             touch::TouchControlsPlugin,
-            showcase::ShowcasePlugin,
+            environment::EnvironmentPlugin,
         ));
     }
 }

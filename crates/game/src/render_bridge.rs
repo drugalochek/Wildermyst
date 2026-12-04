@@ -18,6 +18,8 @@ pub fn mesh_from_data(data: MeshData) -> Mesh {
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, data.positions)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, data.normals)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, data.uvs)
+        // Ambient occlusion; `StandardMaterial` multiplies it into the base colour.
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, data.colors)
         .with_inserted_indices(Indices::U32(data.indices))
 }
 

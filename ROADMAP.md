@@ -17,17 +17,29 @@
 - [x] Chunk meshing with neighbour sampling across loaded chunk boundaries.
 - [ ] Greedy merging of compatible full-block faces with repeat-safe UVs.
 - [x] Dirty-chunk invalidation after block edits (incl. boundary neighbours).
-- [ ] Dirty-chunk invalidation on neighbour chunk load/unload.
+- [x] Dirty-chunk invalidation on neighbour chunk load/unload (26 neighbours, for AO).
 - [x] DDA block raycast, placement and removal.
 - [x] Player collision, gravity, jumping and walking mode.
-- [ ] Background generation and meshing with bounded worker scheduling.
+- [x] Background generation and meshing with bounded worker scheduling (nearest first).
+- [x] Per-vertex ambient occlusion with anisotropy-safe quad splitting.
 
 ## Stage 3: world generation and streaming
 
-- [ ] Smooth deterministic multi-octave terrain noise and biomes.
-- [ ] Caves, structures, vegetation and water systems.
-- [ ] Camera-centred chunk streaming with memory and CPU budgets.
+- [x] Smooth deterministic multi-octave terrain noise (hills, plains, rocky slopes).
+- [ ] Biomes.
+- [x] Trees that cross chunk borders deterministically.
+- [ ] Caves, structures, grass/flower plants and water systems.
+- [x] Camera-centred chunk column streaming with job limits and unload hysteresis.
+- [ ] Persistence of edited chunks across unload.
 - [ ] LOD and distance-aware update scheduling.
+
+## Visual stage (shader-pack look)
+
+- [x] Distance fog matched to the sky, warm sun tint.
+- [ ] Cutout plants (grass, flowers) and translucent leaves.
+- [ ] Higher-resolution hand-crafted textures with normal maps.
+- [ ] Bloom, sky gradient/atmosphere, water reflections, SSAO (desktop profile).
+- [ ] Mobile graphics profile that keeps the cheap subset.
 
 ## Stage 4: gameplay and platforms
 

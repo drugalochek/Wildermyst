@@ -27,7 +27,7 @@ pub struct BlockActions {
     pub place_block: bool,
 }
 
-/// Block placed by the place action; keys 1–4 select it on desktop.
+/// Block placed by the place action; keys 1–6 select it on desktop.
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct SelectedBlock(pub BlockId);
 
@@ -97,6 +97,8 @@ fn mouse_block_actions(
             (KeyCode::Digit2, ids.soil),
             (KeyCode::Digit3, ids.grass_soil),
             (KeyCode::Digit4, ids.granite_slab),
+            (KeyCode::Digit5, ids.oak_log),
+            (KeyCode::Digit6, ids.oak_leaves),
         ] {
             if keys.just_pressed(key) {
                 selected.0 = block;
