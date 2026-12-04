@@ -1,7 +1,5 @@
 //! Engine-independent voxel data and deterministic terrain generation.
 
-use std::ops::{Index, IndexMut};
-
 /// The initial block palette. Air is stored explicitly to keep chunk indexing simple.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum BlockKind {
@@ -148,6 +146,49 @@ fn coordinate_hash(seed: u64, x: i32, z: i32) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_voxel_mesh_has_six_faces() {
+        let dims = ChunkDimensions::new(1, 1, 1).unwrap();
+        let mut chunk = Chunk::new(dims);
+        chunk.set(0, 0, 0, BlockKind::Stone);
+        let mesh = greedy_mesh(&chunk);
+        assert_eq!(mesh.quad_count(), 6);
+        assert_eq!(mesh.vertices.len(), 24);
+        assert_eq!(mesh.indices.len(), 36);
+    }
+
+    #[test]
+    fn greedy_meshing_merges_a_solid_box_to_six_quads() {
+        let dims = ChunkDimensions::new(4, 3, 2).unwrap();
+        let mut chunk = Chunk::new(dims);
+        for z in 0..2 {
+            for y in 0..3 {
+                for x in 0..4 {
+                    chunk.set(x, y, z, BlockKind::Dirt);
+                }
+            }
+        }
+        let mesh = greedy_mesh(&chunk);
+        assert_eq!(mesh.quad_count(), 6);
+        assert_eq!(mesh.vertices.len(), 24);
+    }
+
+    #[test]
+    fn empty_chunk_produces_no_geometry() {
+        let chunk = Chunk::new(ChunkDimensions::new(3, 3, 3).unwrap());
+        assert!(greedy_mesh(&chunk).is_empty());
+    }
+
+    #[test]
+    fn adjacent_solid_voxels_do_not_emit_internal_face() {
+        let dims = ChunkDimensions::new(2, 1, 1).unwrap();
+        let mut chunk = Chunk::new(dims);
+        chunk.set(0, 0, 0, BlockKind::Stone);
+        chunk.set(1, 0, 0, BlockKind::Stone);
+        let mesh = greedy_mesh(&chunk);
+        assert_eq!(mesh.quad_count(), 6);
+    }
 
     #[test]
     fn initial_block_kinds_have_expected_solidity() {
