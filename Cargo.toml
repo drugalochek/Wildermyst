@@ -1,15 +1,59 @@
 [workspace]
-resolver = "2"
-members = [
-    "crates/game",
-    "crates/voxel_engine",
-]
+resolver = "3"
+members = ["crates/world_core", "crates/voxel_engine", "crates/game"]
+default-members = ["crates/game"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.97.1"
 license = "MIT OR Apache-2.0"
+publish = false
 
 [workspace.dependencies]
-bevy = "0.20.1"
+world_core = { path = "crates/world_core" }
 voxel_engine = { path = "crates/voxel_engine" }
+# Bevy 0.20.1 — latest stable release (requires Rust 1.97.1).
+# Only the core feature set the code actually needs is listed here; heavier
+# feature bundles (glTF, audio, UI, Wayland, gamepads) are opt-in through the
+# `full` feature of the `wildermyst` crate.
+bevy = { version = "0.20.1", default-features = false, features = [
+    "std",
+    "multi_threaded",
+    "async_executor",
+    "bevy_asset",
+    "bevy_log",
+    "bevy_winit",
+    "x11",
+    "bevy_window",
+    "bevy_render",
+    "bevy_core_pipeline",
+    "bevy_pbr",
+    "bevy_mesh",
+    "bevy_image",
+    "bevy_camera",
+    "bevy_light",
+    "bevy_color",
+    "keyboard",
+    "mouse",
+    "tonemapping_luts",
+    "zstd_rust",
+] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# Bevy recommendation: optimise dependencies even in dev builds,
+# keep our own code fast to compile.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
