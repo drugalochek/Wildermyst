@@ -96,10 +96,7 @@ impl ChunkMap {
         chunk: Chunk,
     ) -> Result<Option<Chunk>, ChunkDimensionsMismatch> {
         if chunk.dimensions() != self.dimensions {
-            return Err(ChunkDimensionsMismatch {
-                expected: self.dimensions,
-                actual: chunk.dimensions(),
-            });
+            return Err(ChunkDimensionsMismatch { expected: self.dimensions, actual: chunk.dimensions() });
         }
         Ok(self.chunks.insert(position, chunk))
     }
@@ -163,19 +160,11 @@ pub fn mesh_chunk(
                 let world_position = dimensions.to_world(position, local);
                 let visible = visible_faces(definition, |face| {
                     let neighbour_position = world_position.neighbor(face);
-                    chunks
-                        .block_at(neighbour_position)
-                        .map(|id| registry.get_or_air(id))
+                    chunks.block_at(neighbour_position).map(|id| registry.get_or_air(id))
                 });
 
                 if !visible.is_empty() {
-                    mesh_block(
-                        definition,
-                        [x as f32, y as f32, z as f32],
-                        visible,
-                        atlas,
-                        &mut mesh,
-                    );
+                    mesh_block(definition, [x as f32, y as f32, z as f32], visible, atlas, &mut mesh);
                 }
             }
         }
@@ -187,9 +176,7 @@ pub fn mesh_chunk(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use world_core::{
-        BlockDefinition, BlockFaceTextures, BlockKey, BlockShape, TextureSlot,
-    };
+    use world_core::{BlockDefinition, BlockFaceTextures, BlockKey, BlockShape, TextureSlot};
 
     fn dimensions() -> ChunkDimensions {
         ChunkDimensions::new(8).unwrap()
