@@ -152,7 +152,7 @@ pub(crate) fn apply_block_actions(
         world.set_block(hit.block, BlockId::AIR);
         // A plant cannot float: it goes with the block below it.
         let above = BlockPos::new(hit.block.x, hit.block.y + 1, hit.block.z);
-        if definition_at(&*world, above).is_some_and(|d| d.shape == BlockShape::Cross) {
+        if definition_at(&world, above).is_some_and(|d| d.shape == BlockShape::Cross) {
             world.set_block(above, BlockId::AIR);
         }
         target.0 = None;
@@ -161,11 +161,11 @@ pub(crate) fn apply_block_actions(
             return;
         };
         // Building onto a plant replaces the plant itself.
-        let replace_target = definition_at(&*world, hit.block).is_some_and(|d| d.is_replaceable());
+        let replace_target = definition_at(&world, hit.block).is_some_and(|d| d.is_replaceable());
         let Some(position) = (if replace_target { Some(hit.block) } else { hit.place_position() }) else {
             return;
         };
-        let occupied = definition_at(&*world, position).is_some_and(|d| !d.is_replaceable());
+        let occupied = definition_at(&world, position).is_some_and(|d| !d.is_replaceable());
         let Some(shape) = blocks.0.get_or_air(selected.0).shape.cell_box() else {
             return;
         };
