@@ -5,8 +5,10 @@
 //! later stages store `BlockId`s in chunks and load definitions from
 //! `data/blocks/` instead of this hard-coded list.
 
+use std::sync::Arc;
+
 use bevy::prelude::*;
-use voxel_engine::{AtlasLayout, TileStyle, generate_atlas};
+use voxel_engine::{AtlasLayout, TerrainPalette, TileStyle, generate_atlas};
 use world_core::{
     BlockDefinition, BlockFaceTextures, BlockId, BlockKey, BlockRegistry, BlockShape, TextureSlot,
     VerticalHalf,
@@ -20,16 +22,18 @@ const TEXTURE_SEED: u64 = 0x5717_D3A5;
 const TILE_SIZE: u32 = 16;
 
 /// Atlas tiles, in [`TextureSlot`] order.
-const TILES: [TileStyle; 4] =
-    [TileStyle::Granite, TileStyle::Soil, TileStyle::GrassTop, TileStyle::GrassSide];
+const TILES: [TileStyle; 7] = TileStyle::ALL;
 const GRANITE: TextureSlot = TextureSlot(0);
 const SOIL: TextureSlot = TextureSlot(1);
 const GRASS_TOP: TextureSlot = TextureSlot(2);
 const GRASS_SIDE: TextureSlot = TextureSlot(3);
+const BARK: TextureSlot = TextureSlot(4);
+const LOG_END: TextureSlot = TextureSlot(5);
+const LEAVES: TextureSlot = TextureSlot(6);
 
-/// The block registry as a Bevy resource.
+/// The block registry as a Bevy resource (shared with background meshing).
 #[derive(Resource, Deref)]
-pub struct Blocks(pub BlockRegistry);
+pub struct Blocks(pub Arc<BlockRegistry>);
 
 /// Runtime ids of the prototype blocks.
 #[derive(Resource, Clone, Copy, Debug)]
@@ -38,6 +42,21 @@ pub struct PrototypeBlocks {
     pub soil: BlockId,
     pub grass_soil: BlockId,
     pub granite_slab: BlockId,
+    pub oak_log: BlockId,
+    pub oak_leaves: BlockId,
+}
+
+impl PrototypeBlocks {
+    /// Blocks used by the terrain generator.
+    pub fn terrain_palette(&self) -> TerrainPalette {
+        TerrainPalette {
+            stone: self.granite,
+            soil: self.soil,
+            grass: self.grass_soil,
+            log: self.oak_log,
+            leaves: self.oak_leaves,
+        }
+    }
 }
 
 /// Shared block material and atlas layout (one material for all opaque blocks
@@ -53,7 +72,7 @@ pub struct BlocksPlugin;
 impl Plugin for BlocksPlugin {
     fn build(&self, app: &mut App) {
         let (registry, ids) = prototype_registry();
-        app.insert_resource(Blocks(registry))
+        app.insert_resource(Blocks(Arc::new(registry)))
             .insert_resource(ids)
             .add_systems(PreStartup, create_block_render_assets);
     }
@@ -87,7 +106,19 @@ pub fn prototype_registry() -> (BlockRegistry, PrototypeBlocks) {
         BlockShape::Slab(VerticalHalf::Bottom),
         BlockFaceTextures::uniform(GRANITE),
     ));
-    (registry, PrototypeBlocks { granite, soil, grass_soil, granite_slab })
+    let oak_log = add(BlockDefinition::solid(
+        key("oak_log"),
+        "Oak Log",
+        BlockShape::Full,
+        BlockFaceTextures::top_side_bottom(LOG_END, BARK, LOG_END),
+    ));
+    let oak_leaves = add(BlockDefinition::solid(
+        key("oak_leaves"),
+        "Oak Leaves",
+        BlockShape::Full,
+        BlockFaceTextures::uniform(LEAVES),
+    ));
+    (registry, PrototypeBlocks { granite, soil, grass_soil, granite_slab, oak_log, oak_leaves })
 }
 
 fn create_block_render_assets(

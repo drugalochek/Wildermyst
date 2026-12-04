@@ -3,9 +3,11 @@
 ## Workspace responsibilities
 
 - `crates/world_core`: the single source of truth for block ids and definitions,
-  shapes, face rules, world/chunk/local coordinates, chunk dimensions and stable hashing.
+  shapes, face rules, world/chunk/local coordinates, chunk dimensions, stable hashing
+  and deterministic coherent noise.
 - `crates/voxel_engine`: compact `BlockId` chunk storage, loaded-chunk lookup,
-  neighbour-aware block meshing, mesh buffers, atlas UVs and procedural prototype textures.
+  neighbour-aware block meshing with ambient occlusion, mesh buffers, atlas UVs,
+  procedural prototype textures and the seed-based terrain generator.
 - `crates/game`: Bevy application, input/presentation plugins and the adapter that
   uploads engine-independent mesh and image data to Bevy assets.
 
@@ -27,8 +29,18 @@ desktop and Android.
   are removed. Missing chunks are treated as unknown/empty and their boundary
   faces are emitted until neighbours load.
 - The game keeps the world in a `VoxelWorld` resource with one mesh entity
-  per chunk. Block edits mark the edited chunk and, on chunk boundaries, the
-  neighbouring chunks dirty; dirty chunks are re-meshed once per frame.
+  per chunk. Block edits mark every loaded chunk touching the 3×3×3 cube
+  around the block dirty; loading or unloading a chunk marks its 26 loaded
+  neighbours dirty (boundary faces and AO depend on them).
+- `TerrainGenerator` is a pure function of seed and chunk position: column
+  generation runs on the async compute pool, at most a few jobs at once,
+  nearest columns first. Trees are planned per world column, so chunks
+  generated independently agree on trees crossing their borders.
+- Meshing takes a `ChunkNeighborhood` snapshot (chunk plus one-block border
+  from its 26 neighbours) and runs on the async compute pool, nearest dirty
+  chunks first; the main thread only uploads finished meshes.
+- Per-vertex ambient occlusion is stored as vertex colour; quads are split
+  along the darker diagonal to avoid AO anisotropy.
 - `world_core` provides the shared spatial queries: DDA voxel raycasting
   (shape-aware, so slabs are targeted by their real box) and per-axis AABB
   movement against block collision boxes (walking player, later mobs).
@@ -42,10 +54,8 @@ budgets are complete.
 
 ## Next milestones
 
-1. Greedy merging of compatible full-block faces while preserving material and UV correctness.
-2. Dirty-chunk invalidation when a neighbouring chunk loads or unloads.
-3. Deterministic smooth terrain noise and biome-aware world generation.
-4. Background chunk generation/meshing with bounded worker scheduling.
-5. Chunk streaming, LOD and memory budgets.
-6. Android touch polish: jump button, walking mode, block picker.
-7. Replace prototype atlas with texture arrays or another repeat-safe material pipeline.
+1. Greedy merging of compatible full-block faces (AO-aware) with repeat-safe UVs.
+2. Biomes, caves, water and cutout plants (grass, flowers).
+3. Saving edited chunks so edits survive unloading; LOD and memory budgets.
+4. Android touch polish: jump button, block picker, graphics profile.
+5. Replace prototype atlas with texture arrays or another repeat-safe material pipeline.

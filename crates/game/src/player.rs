@@ -17,7 +17,7 @@ use world_core::{Aabb, move_aabb};
 
 use crate::blocks::Blocks;
 use crate::touch::TouchControls;
-use crate::world::VoxelWorld;
+use crate::world::{TerrainStreaming, VIEW_RADIUS, VoxelWorld};
 
 /// Tunable controller settings.
 #[derive(Resource, Clone, Debug)]
@@ -73,8 +73,25 @@ pub const TERMINAL_SPEED: f32 = 60.0;
 pub const WALK_SPRINT_MULTIPLIER: f32 = 1.6;
 /// Falling below this height respawns the player.
 pub const RESPAWN_BELOW_Y: f32 = -48.0;
-/// Where the player's eyes start (feet on the test platform, top at y = 1).
+/// Eye position on a floor whose top is at y = 1 (reference for tests).
 pub const SPAWN_EYE: Vec3 = Vec3::new(0.5, 1.0 + EYE_HEIGHT, 6.0);
+/// Where the camera waits, high above the spawn column, until the terrain
+/// there has been generated.
+pub const INITIAL_EYE: Vec3 = Vec3::new(0.5, 72.0, 0.5);
+
+/// Spawn location on the ground; found once the spawn column is loaded.
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct SpawnPoint {
+    pub eye: Vec3,
+    /// The player has been put on the ground at least once.
+    pub placed: bool,
+}
+
+impl Default for SpawnPoint {
+    fn default() -> Self {
+        SpawnPoint { eye: INITIAL_EYE, placed: false }
+    }
+}
 
 /// Current movement mode; `F` toggles it on desktop.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,16 +160,26 @@ impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ControlSettings>()
             .init_resource::<MovementMode>()
+            .init_resource::<SpawnPoint>()
             .add_systems(Startup, spawn_player_camera)
             .add_systems(
                 Update,
-                (toggle_cursor_grab, toggle_movement_mode, mouse_look, fly_movement, walk_movement).chain(),
+                (
+                    place_player_at_spawn,
+                    toggle_cursor_grab,
+                    toggle_movement_mode,
+                    mouse_look,
+                    fly_movement,
+                    walk_movement,
+                )
+                    .chain(),
             );
     }
 }
 
 fn spawn_player_camera(mut commands: Commands, settings: Res<ControlSettings>) {
-    // Feet on the grass platform (top at y = 1), looking at the test blocks.
+    // Slightly downward view over the landscape; moved onto the ground by
+    // `place_player_at_spawn` once the terrain below exists.
     let controller = FirstPersonController { yaw: 0.0, pitch: -0.25 };
     commands.spawn((
         Name::new("Player Camera"),
@@ -162,13 +189,40 @@ fn spawn_player_camera(mut commands: Commands, settings: Res<ControlSettings>) {
             near: 0.05,
             ..default()
         }),
-        Transform::from_translation(SPAWN_EYE).with_rotation(controller.rotation()),
+        Transform::from_translation(INITIAL_EYE).with_rotation(controller.rotation()),
         controller,
         PlayerBody::default(),
+        crate::environment::distance_fog(VIEW_RADIUS),
         // MSAA makes some Android GPUs/drivers fail (bevyengine/bevy#8229).
         #[cfg(target_os = "android")]
         Msaa::Off,
     ));
+}
+
+/// Puts the player on top of the highest solid block of the spawn column as
+/// soon as that column has been generated.
+fn place_player_at_spawn(
+    world: Res<VoxelWorld>,
+    blocks: Res<Blocks>,
+    streaming: Res<TerrainStreaming>,
+    mut spawn: ResMut<SpawnPoint>,
+    mut player: Query<(&mut Transform, &mut PlayerBody), With<FirstPersonController>>,
+) {
+    if spawn.placed || !streaming.is_loaded_at(spawn.eye) {
+        return;
+    }
+    let (x, z) = (spawn.eye.x.floor() as i32, spawn.eye.z.floor() as i32);
+    let top = voxel_engine::terrain::MAX_SURFACE_Y + voxel_engine::terrain::TREE_MAX_HEIGHT + 2;
+    let Some(ground) = world.top_solid_y(&blocks.0, x, z, top, voxel_engine::terrain::WORLD_BOTTOM_Y) else {
+        return;
+    };
+    spawn.eye = Vec3::new(spawn.eye.x, ground as f32 + 1.0 + EYE_HEIGHT, spawn.eye.z);
+    spawn.placed = true;
+    for (mut transform, mut body) in &mut player {
+        transform.translation = spawn.eye;
+        *body = PlayerBody::default();
+    }
+    info!("spawned at {:?} ({} terrain columns loaded)", spawn.eye, streaming.loaded_columns());
 }
 
 /// Left click captures the mouse, Escape releases it.
@@ -282,10 +336,10 @@ fn walk_movement(
     settings: Res<ControlSettings>,
     mode: Res<MovementMode>,
     touch: Res<TouchControls>,
-    (world, blocks): (Res<VoxelWorld>, Res<Blocks>),
+    (world, blocks, streaming, spawn): (Res<VoxelWorld>, Res<Blocks>, Res<TerrainStreaming>, Res<SpawnPoint>),
     mut player: Query<(&FirstPersonController, &mut Transform, &mut PlayerBody)>,
 ) {
-    if *mode != MovementMode::Walking {
+    if *mode != MovementMode::Walking || !spawn.placed {
         return;
     }
     // Large frame hitches would otherwise turn into huge collision steps.
@@ -295,6 +349,10 @@ fn walk_movement(
     let sprint = if keys.pressed(KeyCode::ControlLeft) { WALK_SPRINT_MULTIPLIER } else { 1.0 };
     let jump = keys.pressed(KeyCode::Space);
     for (controller, mut transform, mut body) in &mut player {
+        // Wait for the terrain under the player instead of falling through it.
+        if !streaming.is_loaded_at(transform.translation) {
+            continue;
+        }
         let velocity = world_direction(intent, controller.yaw) * settings.walk_speed * sprint;
         let (eye, next) = walk_step(transform.translation, *body, velocity, jump, dt, |position| {
             world.chunks().collision_box_at(&blocks.0, position)
@@ -302,7 +360,7 @@ fn walk_movement(
         transform.translation = eye;
         *body = next;
         if transform.translation.y < RESPAWN_BELOW_Y {
-            transform.translation = SPAWN_EYE;
+            transform.translation = spawn.eye;
             *body = PlayerBody::default();
         }
     }

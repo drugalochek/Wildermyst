@@ -9,10 +9,12 @@ use std::collections::HashMap;
 use std::fmt;
 
 use world_core::{
-    BlockFace, BlockId, BlockPos, BlockRegistry, CellBox, ChunkDimensions, ChunkPos, LocalBlockPos,
+    BlockFace, BlockId, BlockPos, BlockRegistry, BlockShape, CellBox, ChunkDimensions, ChunkPos,
+    LocalBlockPos,
 };
 
-use crate::{AtlasLayout, MeshData, mesh_block, visible_faces};
+use crate::block_mesher::mesh_block_shaded;
+use crate::{AtlasLayout, MeshData, visible_faces};
 
 /// Dense chunk data in the canonical world_core X/Z/Y index layout.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -183,6 +185,82 @@ impl ChunkMap {
     }
 }
 
+/// Snapshot of one chunk plus a one-block border taken from its 26
+/// neighbours — everything needed to mesh the chunk, including ambient
+/// occlusion. Owning its data lets meshing run on a background thread while
+/// the live [`ChunkMap`] keeps changing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChunkNeighborhood {
+    position: ChunkPos,
+    dimensions: ChunkDimensions,
+    /// `(edge + 2)³` cells; `None` = neighbour chunk not loaded.
+    cells: Vec<Option<BlockId>>,
+}
+
+impl ChunkNeighborhood {
+    /// Copies chunk `position` and the border cells of its loaded neighbours.
+    pub fn capture(chunks: &ChunkMap, position: ChunkPos) -> Self {
+        let dimensions = chunks.dimensions();
+        let edge = dimensions.edge() as i32;
+        let size = (edge + 2) as usize;
+        let mut cells = vec![None; size * size * size];
+        // Local index range of a neighbour chunk at offset -1/0/+1 per axis.
+        let range = |offset: i32| match offset {
+            -1 => (edge - 1)..edge,
+            0 => 0..edge,
+            _ => 0..1,
+        };
+        for oy in -1..=1 {
+            for oz in -1..=1 {
+                for ox in -1..=1 {
+                    let neighbour = ChunkPos::new(position.x + ox, position.y + oy, position.z + oz);
+                    let Some(chunk) = chunks.get(neighbour) else { continue };
+                    for y in range(oy) {
+                        for z in range(oz) {
+                            for x in range(ox) {
+                                let local = LocalBlockPos::new(x as u8, y as u8, z as u8);
+                                let (px, py, pz) = (x + ox * edge, y + oy * edge, z + oz * edge);
+                                let index = Self::index_in(size, px, py, pz);
+                                cells[index] = chunk.get(local);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        ChunkNeighborhood { position, dimensions, cells }
+    }
+
+    pub const fn position(&self) -> ChunkPos {
+        self.position
+    }
+
+    fn index_in(size: usize, x: i32, y: i32, z: i32) -> usize {
+        ((y + 1) as usize * size + (z + 1) as usize) * size + (x + 1) as usize
+    }
+
+    /// Block at chunk-local coordinates `-1..=edge`; `None` outside the
+    /// snapshot or in an unloaded neighbour.
+    pub fn get(&self, x: i32, y: i32, z: i32) -> Option<BlockId> {
+        let edge = self.dimensions.edge() as i32;
+        let inside = |v: i32| (-1..=edge).contains(&v);
+        if !(inside(x) && inside(y) && inside(z)) {
+            return None;
+        }
+        self.cells[Self::index_in((edge + 2) as usize, x, y, z)]
+    }
+}
+
+/// Brightness per ambient-occlusion level (0 = corner fully enclosed).
+/// Values are linear-light multipliers.
+pub const AO_LEVELS: [f32; 4] = [0.42, 0.62, 0.8, 1.0];
+
+/// Classic voxel AO level of one face corner from its two edge neighbours
+/// and the diagonal neighbour in the layer in front of the face.
+pub const fn ao_level(side_a: bool, side_b: bool, corner: bool) -> usize {
+    if side_a && side_b { 0 } else { 3 - (side_a as usize + side_b as usize + corner as usize) }
+}
+
 /// Builds one chunk mesh in chunk-local coordinates.
 ///
 /// Neighbour samples cross into loaded adjacent chunks. An unloaded neighbour
@@ -194,33 +272,62 @@ pub fn mesh_chunk(
     registry: &BlockRegistry,
     atlas: &AtlasLayout,
 ) -> MeshData {
-    let Some(chunk) = chunks.get(position) else {
+    if chunks.get(position).is_none() {
         return MeshData::new();
-    };
-    let dimensions = chunks.dimensions();
-    let edge = dimensions.edge();
-    let edge_area = edge as usize * edge as usize;
+    }
+    mesh_neighborhood(&ChunkNeighborhood::capture(chunks, position), registry, atlas)
+}
+
+/// Meshes the centre chunk of a snapshot, with per-corner ambient occlusion
+/// on full blocks. Pure function of its inputs: safe on any thread.
+pub fn mesh_neighborhood(
+    snapshot: &ChunkNeighborhood,
+    registry: &BlockRegistry,
+    atlas: &AtlasLayout,
+) -> MeshData {
+    let edge = snapshot.dimensions.edge() as i32;
+    let edge_area = (edge * edge) as usize;
     let mut mesh = MeshData::with_quad_capacity(edge_area * 6);
+    let definition_at = |x: i32, y: i32, z: i32| snapshot.get(x, y, z).map(|id| registry.get_or_air(id));
+    let occluder =
+        |x: i32, y: i32, z: i32| definition_at(x, y, z).is_some_and(|d| d.shape == BlockShape::Full);
 
     for y in 0..edge {
         for z in 0..edge {
             for x in 0..edge {
-                let local = LocalBlockPos::new(x as u8, y as u8, z as u8);
-                let block_id = chunk.get(local).unwrap_or(BlockId::AIR);
-                let definition = registry.get_or_air(block_id);
+                let Some(definition) = definition_at(x, y, z) else { continue };
                 if definition.is_empty() {
                     continue;
                 }
-
-                let world_position = dimensions.to_world(position, local);
                 let visible = visible_faces(definition, |face| {
-                    let neighbour_position = world_position.neighbor(face);
-                    chunks.block_at(neighbour_position).map(|id| registry.get_or_air(id))
+                    let [dx, dy, dz] = face.normal();
+                    definition_at(x + dx, y + dy, z + dz)
                 });
-
-                if !visible.is_empty() {
-                    mesh_block(definition, [x as f32, y as f32, z as f32], visible, atlas, &mut mesh);
+                if visible.is_empty() {
+                    continue;
                 }
+                let full = definition.shape == BlockShape::Full;
+                let origin = [x as f32, y as f32, z as f32];
+                mesh_block_shaded(definition, origin, visible, atlas, &mut mesh, |face, corner| {
+                    if !full {
+                        return 1.0;
+                    }
+                    let n = face.normal();
+                    let front = [x + n[0], y + n[1], z + n[2]];
+                    // The two tangent axes, each stepping towards the corner.
+                    let mut steps = [[0; 3]; 2];
+                    let mut k = 0;
+                    for axis in 0..3 {
+                        if n[axis] == 0 {
+                            steps[k][axis] = if corner[axis] > 0.5 { 1 } else { -1 };
+                            k += 1;
+                        }
+                    }
+                    let at = |s: [i32; 3]| occluder(front[0] + s[0], front[1] + s[1], front[2] + s[2]);
+                    let [a, b] = steps;
+                    let diagonal = [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+                    AO_LEVELS[ao_level(at(a), at(b), at(diagonal))]
+                });
             }
         }
     }
@@ -355,5 +462,57 @@ mod tests {
         let right_mesh = mesh_chunk(ChunkPos::new(1, 0, 0), &map, &registry, &atlas());
         assert_eq!(left_mesh.triangle_count() / 2, 5);
         assert_eq!(right_mesh.triangle_count() / 2, 5);
+    }
+
+    #[test]
+    fn neighborhood_copies_border_cells_from_all_26_neighbours() {
+        let dims = dimensions();
+        let (_, id) = registry();
+        let mut map = ChunkMap::new(dims);
+        // Diagonal neighbour corner block and a face neighbour block.
+        map.set_block(BlockPos::new(-1, -1, -1), id);
+        map.set_block(BlockPos::new(8, 3, 4), id);
+        map.set_block(BlockPos::new(9, 3, 4), id); // not on the border: ignored
+        map.set_block(BlockPos::new(2, 2, 2), id);
+        let snapshot = ChunkNeighborhood::capture(&map, ChunkPos::new(0, 0, 0));
+        assert_eq!(snapshot.get(-1, -1, -1), Some(id));
+        assert_eq!(snapshot.get(8, 3, 4), Some(id));
+        assert_eq!(snapshot.get(8, 3, 5), Some(BlockId::AIR));
+        assert_eq!(snapshot.get(2, 2, 2), Some(id));
+        // Unloaded neighbour (+Y) and out-of-snapshot samples are unknown.
+        assert_eq!(snapshot.get(0, 8, 0), None);
+        assert_eq!(snapshot.get(10, 0, 0), None);
+    }
+
+    #[test]
+    fn ambient_occlusion_darkens_corners_next_to_walls() {
+        assert_eq!(ao_level(false, false, false), 3);
+        assert_eq!(ao_level(true, false, false), 2);
+        assert_eq!(ao_level(false, false, true), 2);
+        assert_eq!(ao_level(true, false, true), 1);
+        assert_eq!(ao_level(true, true, false), 0);
+
+        let dims = dimensions();
+        let (registry, id) = registry();
+        let mut map = ChunkMap::new(dims);
+        let lonely = mesh_chunk(
+            ChunkPos::new(0, 0, 0),
+            &{
+                let mut m = ChunkMap::new(dims);
+                m.set_block(BlockPos::new(2, 2, 2), id);
+                m
+            },
+            &registry,
+            &atlas(),
+        );
+        assert!(lonely.colors.iter().all(|c| c[0] == 1.0), "a lone block has no occlusion");
+
+        for p in [[2, 2, 2], [3, 2, 2], [3, 3, 2]] {
+            map.set_block(BlockPos::new(p[0], p[1], p[2]), id);
+        }
+        let mesh = mesh_chunk(ChunkPos::new(0, 0, 0), &map, &registry, &atlas());
+        assert!(mesh.validate().is_ok());
+        assert!(mesh.colors.iter().all(|c| AO_LEVELS.contains(&c[0])));
+        assert!(mesh.colors.iter().any(|c| c[0] < 1.0), "the inner corner must be occluded");
     }
 }

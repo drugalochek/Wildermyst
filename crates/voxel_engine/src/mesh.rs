@@ -4,12 +4,14 @@
 //! `Mesh` once. Keeping this type engine-agnostic lets meshing run in
 //! background tasks and be unit-tested without a GPU.
 
-/// Indexed triangle-list geometry with per-vertex position, normal and UV.
+/// Indexed triangle-list geometry with per-vertex position, normal, UV and
+/// linear RGBA colour (used as a light multiplier: ambient occlusion).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MeshData {
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
     pub uvs: Vec<[f32; 2]>,
+    pub colors: Vec<[f32; 4]>,
     pub indices: Vec<u32>,
 }
 
@@ -24,6 +26,7 @@ impl MeshData {
             positions: Vec::with_capacity(quads * 4),
             normals: Vec::with_capacity(quads * 4),
             uvs: Vec::with_capacity(quads * 4),
+            colors: Vec::with_capacity(quads * 4),
             indices: Vec::with_capacity(quads * 6),
         }
     }
@@ -44,6 +47,7 @@ impl MeshData {
         self.positions.clear();
         self.normals.clear();
         self.uvs.clear();
+        self.colors.clear();
         self.indices.clear();
     }
 
@@ -51,11 +55,31 @@ impl MeshData {
     /// from the side the `normal` points to (Bevy's front-face convention),
     /// ordered bottom-left, bottom-right, top-right, top-left.
     pub fn push_quad(&mut self, corners: [[f32; 3]; 4], normal: [f32; 3], uvs: [[f32; 2]; 4]) {
+        self.push_quad_shaded(corners, normal, uvs, [1.0; 4]);
+    }
+
+    /// Like [`MeshData::push_quad`], with a brightness factor per corner.
+    ///
+    /// The quad is split along the diagonal through the darker corner pair,
+    /// so occlusion gradients stay symmetric instead of showing a crease
+    /// (the classic voxel AO anisotropy fix).
+    pub fn push_quad_shaded(
+        &mut self,
+        corners: [[f32; 3]; 4],
+        normal: [f32; 3],
+        uvs: [[f32; 2]; 4],
+        shade: [f32; 4],
+    ) {
         let base = u32::try_from(self.positions.len()).expect("mesh exceeds u32 vertex indices");
         self.positions.extend_from_slice(&corners);
         self.normals.extend_from_slice(&[normal; 4]);
         self.uvs.extend_from_slice(&uvs);
-        self.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        self.colors.extend(shade.map(|s| [s, s, s, 1.0]));
+        if shade[0] + shade[2] > shade[1] + shade[3] {
+            self.indices.extend_from_slice(&[base + 1, base + 2, base + 3, base + 1, base + 3, base]);
+        } else {
+            self.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        }
     }
 
     /// Appends another mesh (indices are rebased).
@@ -64,17 +88,19 @@ impl MeshData {
         self.positions.extend_from_slice(&other.positions);
         self.normals.extend_from_slice(&other.normals);
         self.uvs.extend_from_slice(&other.uvs);
+        self.colors.extend_from_slice(&other.colors);
         self.indices.extend(other.indices.iter().map(|i| i + base));
     }
 
     /// Checks internal consistency (equal attribute lengths, indices in range).
     pub fn validate(&self) -> Result<(), String> {
         let n = self.positions.len();
-        if self.normals.len() != n || self.uvs.len() != n {
+        if self.normals.len() != n || self.uvs.len() != n || self.colors.len() != n {
             return Err(format!(
-                "attribute length mismatch: positions {n}, normals {}, uvs {}",
+                "attribute length mismatch: positions {n}, normals {}, uvs {}, colors {}",
                 self.normals.len(),
-                self.uvs.len()
+                self.uvs.len(),
+                self.colors.len()
             ));
         }
         if !self.indices.len().is_multiple_of(3) {
@@ -124,5 +150,19 @@ mod tests {
         m.indices.truncate(6);
         m.uvs.pop();
         assert!(m.validate().is_err());
+    }
+
+    #[test]
+    fn shaded_quads_flip_towards_the_darker_diagonal() {
+        let corners = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]];
+        let uvs = [[0.0; 2]; 4];
+        let mut m = MeshData::new();
+        m.push_quad_shaded(corners, [0.0, 0.0, 1.0], uvs, [1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(m.indices, vec![0, 1, 2, 0, 2, 3]);
+        // Corner 3 occluded: split along 1–3 so both triangles share it.
+        m.push_quad_shaded(corners, [0.0, 0.0, 1.0], uvs, [1.0, 1.0, 1.0, 0.5]);
+        assert_eq!(&m.indices[6..], &[5, 6, 7, 5, 7, 4]);
+        assert_eq!(m.colors[7], [0.5, 0.5, 0.5, 1.0]);
+        assert!(m.validate().is_ok());
     }
 }

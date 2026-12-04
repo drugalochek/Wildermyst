@@ -19,6 +19,25 @@ pub enum TileStyle {
     GrassTop,
     /// Soil with a grass fringe hanging over the top edge.
     GrassSide,
+    /// Vertical furrowed bark of a log side.
+    LogBark,
+    /// Cut log end: growth rings inside a bark rim.
+    LogTop,
+    /// Dense foliage with dark gaps between leaves.
+    Leaves,
+}
+
+impl TileStyle {
+    /// Every style, in declaration order.
+    pub const ALL: [TileStyle; 7] = [
+        TileStyle::Granite,
+        TileStyle::Soil,
+        TileStyle::GrassTop,
+        TileStyle::GrassSide,
+        TileStyle::LogBark,
+        TileStyle::LogTop,
+        TileStyle::Leaves,
+    ];
 }
 
 impl TileStyle {
@@ -28,6 +47,9 @@ impl TileStyle {
             TileStyle::Soil => 23,
             TileStyle::GrassTop => 37,
             TileStyle::GrassSide => 41,
+            TileStyle::LogBark => 53,
+            TileStyle::LogTop => 59,
+            TileStyle::Leaves => 61,
         }
     }
 }
@@ -110,11 +132,11 @@ fn soil_pixel(seed: u64, x: u32, y: u32, size: u32) -> Rgb {
 
 fn grass_pixel(seed: u64, x: u32, y: u32, size: u32) -> Rgb {
     let salt = TileStyle::GrassTop.salt();
-    let base = mix(rgb(0x3f7a2c), rgb(0x5c9a38), value_noise(seed, salt, x, y, 4, size));
+    let base = mix(rgb(0x3d8a2a), rgb(0x62ad3c), value_noise(seed, salt, x, y, 4, size));
     let n = white(seed, salt, x, y);
     if n > 0.9 {
         // Sunlit blade tips.
-        mix(base, rgb(0x9fd25a), 0.55)
+        mix(base, rgb(0xa8e064), 0.6)
     } else if n < 0.12 {
         shade(base, 0.7)
     } else {
@@ -131,6 +153,40 @@ fn granite_pixel(seed: u64, x: u32, y: u32, size: u32) -> Rgb {
         n if n > 0.86 => mix(rgb(0xb59a8a), rgb(0xc9ab98), white(seed, salt + 1, x, y)), // feldspar
         n if n < 0.07 => rgb(0xd8d6d0), // quartz
         _ => shade(base, 0.92 + 0.14 * white(seed, salt + 2, x, y)),
+    }
+}
+
+fn bark_pixel(seed: u64, x: u32, y: u32, size: u32) -> Rgb {
+    let salt = TileStyle::LogBark.salt();
+    // Furrows run vertically: per-column darkness, slowly varying along y.
+    let furrow =
+        unit_f32(hash3(seed, x as i32, 0, salt)) * 0.7 + 0.3 * value_noise(seed, salt, x, y, 8, size);
+    let base = mix(rgb(0x4a3322), rgb(0x76563a), value_noise(seed, salt + 1, x, y, 4, size));
+    if furrow < 0.28 { shade(base, 0.55) } else { shade(base, 0.85 + 0.25 * white(seed, salt + 2, x, y)) }
+}
+
+fn log_top_pixel(seed: u64, x: u32, y: u32, size: u32) -> Rgb {
+    let salt = TileStyle::LogTop.salt();
+    let c = (size as f32 - 1.0) * 0.5;
+    let (dx, dy) = (x as f32 - c, y as f32 - c);
+    let d = (dx * dx + dy * dy).sqrt() / c.max(1.0);
+    if d > 0.86 {
+        return bark_pixel(seed, x, y, size);
+    }
+    let wobble = 0.25 * value_noise(seed, salt, x, y, 4, size);
+    let ring = ((d * 4.5 + wobble) * std::f32::consts::TAU).cos() * 0.5 + 0.5;
+    let wood = mix(rgb(0x9c7446), rgb(0xc49a62), ring);
+    shade(wood, 0.92 + 0.12 * white(seed, salt + 1, x, y))
+}
+
+fn leaves_pixel(seed: u64, x: u32, y: u32, size: u32) -> Rgb {
+    let salt = TileStyle::Leaves.salt();
+    let base = mix(rgb(0x2b6a22), rgb(0x4a9232), value_noise(seed, salt, x, y, 4, size));
+    let n = white(seed, salt, x, y);
+    match n {
+        n if n < 0.16 => rgb(0x14321a),                  // gaps deep inside the crown
+        n if n > 0.88 => mix(base, rgb(0x8fd055), 0.55), // sunlit leaf edges
+        _ => shade(base, 0.85 + 0.25 * white(seed, salt + 1, x, y)),
     }
 }
 
@@ -152,6 +208,9 @@ pub fn generate_tile(style: TileStyle, seed: u64, size: u32) -> RgbaImage {
                 TileStyle::Granite => granite_pixel(seed, x, y, size),
                 TileStyle::Soil => soil_pixel(seed, x, y, size),
                 TileStyle::GrassTop => grass_pixel(seed, x, y, size),
+                TileStyle::LogBark => bark_pixel(seed, x, y, size),
+                TileStyle::LogTop => log_top_pixel(seed, x, y, size),
+                TileStyle::Leaves => leaves_pixel(seed, x, y, size),
                 TileStyle::GrassSide => {
                     let depth = fringe[x as usize];
                     if y < depth {
@@ -207,7 +266,7 @@ mod tests {
 
     #[test]
     fn tiles_are_opaque_and_detailed() {
-        for style in [TileStyle::Granite, TileStyle::Soil, TileStyle::GrassTop, TileStyle::GrassSide] {
+        for style in TileStyle::ALL {
             let t = generate_tile(style, 7, 16);
             let mut colours = std::collections::HashSet::new();
             for y in 0..16 {

@@ -8,10 +8,15 @@ pub mod atlas;
 pub mod block_mesher;
 pub mod chunk;
 pub mod mesh;
+pub mod terrain;
 pub mod texture;
 
 pub use atlas::{AtlasLayout, UvRect};
-pub use block_mesher::{mesh_block, visible_faces};
-pub use chunk::{Chunk, ChunkDimensionsMismatch, ChunkMap, mesh_chunk};
+pub use block_mesher::{mesh_block, mesh_block_shaded, visible_faces};
+pub use chunk::{
+    AO_LEVELS, Chunk, ChunkDimensionsMismatch, ChunkMap, ChunkNeighborhood, ao_level, mesh_chunk,
+    mesh_neighborhood,
+};
 pub use mesh::MeshData;
+pub use terrain::{TerrainGenerator, TerrainPalette};
 pub use texture::{GeneratedAtlas, RgbaImage, TileStyle, generate_atlas, generate_tile};

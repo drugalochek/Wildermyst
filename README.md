@@ -46,7 +46,8 @@ Desktop:
 - Space: jump (walking) / fly up (flying); Left Shift: fly down.
 - F: switch between walking (gravity and collision) and flying (no collision).
 - Left click: break the outlined block; right click: place a block.
-- 1–4: choose the block to place (granite, loam, grassy loam, granite slab).
+- 1–6: choose the block to place (granite, loam, grassy loam, granite slab,
+  oak log, oak leaves).
 
 Phones and tablets (Android):
 
@@ -57,5 +58,14 @@ Phones and tablets (Android):
   still finger to break the outlined block.
 
 The Android build runs full screen with MSAA and shadow maps disabled, which
-avoids known crashes on some mobile GPUs. Falling off the test platform
-respawns the player.
+avoids known crashes on some mobile GPUs. Falling below the world respawns
+the player.
+
+## World
+
+The world is generated from a fixed seed: rolling hills and plains, grass
+over loam over granite, bare rock on steep slopes and oak trees. Terrain
+columns are generated and meshed in the background around the player (view
+radius 8 chunks on desktop, 5 on Android) and faded into the sky with
+distance fog. Block faces get per-vertex ambient occlusion. Edits are kept
+while their chunks stay loaded; saving comes in a later stage.
