@@ -1,8 +1,11 @@
-//! Core voxel-domain types. Rendering and chunk storage will be added in later milestones.
+//! Engine-independent voxel data and deterministic terrain generation.
 
-/// The initial block palette for the Wildermyst prototype.
+use std::ops::{Index, IndexMut};
+
+/// The initial block palette. Air is stored explicitly to keep chunk indexing simple.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum BlockKind {
+    Air,
     Grass,
     Dirt,
     Stone,
@@ -11,16 +14,144 @@ pub enum BlockKind {
 impl BlockKind {
     /// Returns whether this block occupies a solid voxel cell.
     pub const fn is_solid(self) -> bool {
-        true
+        !matches!(self, Self::Air)
     }
+}
+
+/// Integer dimensions of a chunk. All axes must be non-zero.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ChunkDimensions {
+    pub x: u32,
+    pub y: u32,
+    pub z: u32,
+}
+
+impl ChunkDimensions {
+    pub const DEFAULT: Self = Self { x: 32, y: 32, z: 32 };
+
+    pub const fn new(x: u32, y: u32, z: u32) -> Option<Self> {
+        if x == 0 || y == 0 || z == 0 { None } else { Some(Self { x, y, z }) }
+    }
+
+    pub fn volume(self) -> Option<usize> {
+        (self.x as usize).checked_mul(self.y as usize)?.checked_mul(self.z as usize)
+    }
+}
+
+/// Chunk position in chunk coordinates, not world-voxel coordinates.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct ChunkCoord {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+}
+
+/// Dense, x-major voxel storage. Out-of-bounds reads return None.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Chunk {
+    dimensions: ChunkDimensions,
+    blocks: Vec<BlockKind>,
+}
+
+impl Chunk {
+    pub fn new(dimensions: ChunkDimensions) -> Self {
+        let volume = dimensions.volume().expect("chunk volume exceeds addressable memory");
+        Self { dimensions, blocks: vec![BlockKind::Air; volume] }
+    }
+
+    pub const fn dimensions(&self) -> ChunkDimensions { self.dimensions }
+
+    pub fn get(&self, x: u32, y: u32, z: u32) -> Option<BlockKind> {
+        self.index_of(x, y, z).map(|index| self.blocks[index])
+    }
+
+    pub fn set(&mut self, x: u32, y: u32, z: u32, block: BlockKind) -> bool {
+        if let Some(index) = self.index_of(x, y, z) {
+            self.blocks[index] = block;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn blocks(&self) -> &[BlockKind] { &self.blocks }
+
+    fn index_of(&self, x: u32, y: u32, z: u32) -> Option<usize> {
+        let d = self.dimensions;
+        if x >= d.x || y >= d.y || z >= d.z { return None; }
+        Some((y as usize * d.z as usize + z as usize) * d.x as usize + x as usize)
+    }
+}
+
+/// Seeded height-map terrain generator. It uses integer hashing only, so results
+/// are stable across platforms and do not depend on floating-point behavior.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TerrainGenerator {
+    seed: u64,
+    base_height: i32,
+    height_variation: i32,
+}
+
+impl TerrainGenerator {
+    pub const fn new(seed: u64, base_height: i32, height_variation: i32) -> Self {
+        Self { seed, base_height, height_variation: if height_variation < 0 { 0 } else { height_variation } }
+    }
+
+    pub fn surface_height(self, world_x: i32, world_z: i32) -> i32 {
+        if self.height_variation == 0 { return self.base_height; }
+        let hash = coordinate_hash(self.seed, world_x, world_z);
+        self.base_height + (hash % (self.height_variation as u64 * 2 + 1)) as i32
+            - self.height_variation
+    }
+
+    pub fn generate_chunk(self, coord: ChunkCoord, dimensions: ChunkDimensions) -> Chunk {
+        let mut chunk = Chunk::new(dimensions);
+        let origin_x = coord.x.saturating_mul(dimensions.x as i32);
+        let origin_y = coord.y.saturating_mul(dimensions.y as i32);
+        let origin_z = coord.z.saturating_mul(dimensions.z as i32);
+
+        for z in 0..dimensions.z {
+            for x in 0..dimensions.x {
+                let world_x = origin_x.saturating_add(x as i32);
+                let world_z = origin_z.saturating_add(z as i32);
+                let surface = self.surface_height(world_x, world_z);
+                for y in 0..dimensions.y {
+                    let world_y = origin_y.saturating_add(y as i32);
+                    let block = if world_y > surface {
+                        BlockKind::Air
+                    } else if world_y == surface {
+                        BlockKind::Grass
+                    } else if world_y >= surface.saturating_sub(3) {
+                        BlockKind::Dirt
+                    } else {
+                        BlockKind::Stone
+                    };
+                    chunk.set(x, y, z, block);
+                }
+            }
+        }
+        chunk
+    }
+}
+
+fn coordinate_hash(seed: u64, x: i32, z: i32) -> u64 {
+    let mut value = seed
+        ^ (x as u32 as u64).wrapping_mul(0x9E37_79B1_85EB_CA87)
+        ^ (z as u32 as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
+    value ^= value >> 30;
+    value = value.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    value ^= value >> 27;
+    value = value.wrapping_mul(0x94D0_49BB_1331_11EB);
+    value ^ (value >> 31)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::BlockKind;
+    use super::*;
 
     #[test]
-    fn initial_block_kinds_are_solid() {
+    fn initial_block_kinds_have_expected_solidity() {
+        assert!(!BlockKind::Air.is_solid());
         for block in [BlockKind::Grass, BlockKind::Dirt, BlockKind::Stone] {
             assert!(block.is_solid());
         }
@@ -28,8 +159,58 @@ mod tests {
 
     #[test]
     fn block_kinds_are_distinct() {
-        assert_ne!(BlockKind::Grass, BlockKind::Dirt);
-        assert_ne!(BlockKind::Dirt, BlockKind::Stone);
-        assert_ne!(BlockKind::Grass, BlockKind::Stone);
+        let blocks = [BlockKind::Air, BlockKind::Grass, BlockKind::Dirt, BlockKind::Stone];
+        for (index, block) in blocks.iter().enumerate() {
+            assert!(!blocks[index + 1..].contains(block));
+        }
+    }
+
+    #[test]
+    fn chunk_starts_empty_and_supports_bounded_access() {
+        let dims = ChunkDimensions::new(4, 3, 2).unwrap();
+        let mut chunk = Chunk::new(dims);
+        assert_eq!(chunk.blocks().len(), 24);
+        assert_eq!(chunk.get(1, 1, 1), Some(BlockKind::Air));
+        assert!(chunk.set(1, 1, 1, BlockKind::Stone));
+        assert_eq!(chunk.get(1, 1, 1), Some(BlockKind::Stone));
+        assert!(!chunk.set(4, 0, 0, BlockKind::Grass));
+        assert_eq!(chunk.get(0, 3, 0), None);
+    }
+
+    #[test]
+    fn chunk_dimensions_reject_zero_and_overflow() {
+        assert_eq!(ChunkDimensions::new(0, 1, 1), None);
+        assert_eq!(ChunkDimensions::new(2, 3, 4).unwrap().volume(), Some(24));
+        assert_eq!(ChunkDimensions::new(u32::MAX, u32::MAX, u32::MAX).unwrap().volume(), None);
+    }
+
+    #[test]
+    fn terrain_generation_is_deterministic_for_same_seed_and_position() {
+        let generator = TerrainGenerator::new(12345, 8, 3);
+        let coord = ChunkCoord { x: -1, y: 0, z: 2 };
+        let a = generator.generate_chunk(coord, ChunkDimensions::DEFAULT);
+        let b = generator.generate_chunk(coord, ChunkDimensions::DEFAULT);
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn terrain_generation_changes_with_seed() {
+        let dims = ChunkDimensions::new(8, 16, 8).unwrap();
+        let coord = ChunkCoord { x: 0, y: 0, z: 0 };
+        let a = TerrainGenerator::new(1, 8, 8).generate_chunk(coord, dims);
+        let b = TerrainGenerator::new(2, 8, 8).generate_chunk(coord, dims);
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn generated_columns_have_grass_dirt_stone_and_air_layers() {
+        let dims = ChunkDimensions::new(1, 16, 1).unwrap();
+        let chunk = TerrainGenerator::new(7, 8, 0).generate_chunk(
+            ChunkCoord { x: 0, y: 0, z: 0 }, dims
+        );
+        assert_eq!(chunk.get(0, 8, 0), Some(BlockKind::Grass));
+        assert_eq!(chunk.get(0, 7, 0), Some(BlockKind::Dirt));
+        assert_eq!(chunk.get(0, 4, 0), Some(BlockKind::Stone));
+        assert_eq!(chunk.get(0, 9, 0), Some(BlockKind::Air));
     }
 }
