@@ -425,3 +425,14 @@ mod tests {
         assert_eq!(chunk.get(0, 9, 0), Some(BlockKind::Air));
     }
 }
+
+/// Block rendering and texture primitives.
+pub mod atlas;
+pub mod block_mesher;
+pub mod mesh;
+pub mod texture;
+
+pub use atlas::{AtlasLayout, UvRect};
+pub use block_mesher::{mesh_block, visible_faces};
+pub use mesh::MeshData;
+pub use texture::{GeneratedAtlas, RgbaImage, TileStyle, generate_atlas, generate_tile};

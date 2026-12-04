@@ -6,4 +6,5 @@ license.workspace = true
 
 [dependencies]
 bevy.workspace = true
+world_core.workspace = true
 voxel_engine.workspace = true
