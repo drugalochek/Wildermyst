@@ -7,7 +7,8 @@ engine-independent world model, voxel meshing/texture pipeline, and Bevy game.
 
 - `crates/world_core`: block definitions, registry, faces, coordinates and deterministic hashing.
 - `crates/voxel_engine`: mesh buffers, shape-aware face culling, atlas UVs and procedural pixel textures.
-- `crates/game`: Bevy rendering bridge, block showcase and first-person controls.
+- `crates/game`: Bevy rendering bridge, per-chunk world rendering, block
+  interaction, first-person and touch controls, test scene.
 
 ## Requirements
 
@@ -37,22 +38,24 @@ The Android project uses the Gradle template matching Bevy 0.20.1.
 
 ## Prototype controls
 
-- Left mouse button: capture mouse.
-- Escape: release mouse.
-- Mouse: look around.
-- WASD: move.
-- Space / Left Shift: fly up / down.
-- Left Ctrl: sprint.
+Desktop:
 
-On phones and tablets (Android):
+- Left mouse button: capture mouse (Escape releases it).
+- Mouse: look around.
+- WASD: move; Left Ctrl: sprint.
+- Space: jump (walking) / fly up (flying); Left Shift: fly down.
+- F: switch between walking (gravity and collision) and flying (no collision).
+- Left click: break the outlined block; right click: place a block.
+- 1–4: choose the block to place (granite, loam, grassy loam, granite slab).
+
+Phones and tablets (Android):
 
 - Left half of the screen: virtual stick. Put a finger down anywhere on the
-  left half and drag to move; forward follows the camera direction, so look
-  up or down while moving forward to fly up or down.
-- Right half of the screen: drag to look around.
+  left half and drag to move. Android starts in flying mode: forward follows
+  the camera direction, so look up or down while moving forward to fly.
+- Right half of the screen: drag to look around, tap to place a block, hold a
+  still finger to break the outlined block.
 
 The Android build runs full screen with MSAA and shadow maps disabled, which
-avoids known crashes on some mobile GPUs.
-
-The current controller is intentionally free-flying; voxel collision, chunk
-streaming and editing are later engine stages.
+avoids known crashes on some mobile GPUs. Falling off the test platform
+respawns the player.

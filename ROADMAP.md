@@ -16,9 +16,10 @@
 - [x] Chunk map with consistent dimensions and signed world-coordinate lookup.
 - [x] Chunk meshing with neighbour sampling across loaded chunk boundaries.
 - [ ] Greedy merging of compatible full-block faces with repeat-safe UVs.
-- [ ] Dirty-chunk invalidation after edits and neighbour load/unload.
-- [ ] DDA block raycast, placement and removal.
-- [ ] Player collision, gravity, jumping and walking mode.
+- [x] Dirty-chunk invalidation after block edits (incl. boundary neighbours).
+- [ ] Dirty-chunk invalidation on neighbour chunk load/unload.
+- [x] DDA block raycast, placement and removal.
+- [x] Player collision, gravity, jumping and walking mode.
 - [ ] Background generation and meshing with bounded worker scheduling.
 
 ## Stage 3: world generation and streaming

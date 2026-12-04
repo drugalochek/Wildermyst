@@ -26,8 +26,12 @@ desktop and Android.
 - Chunk meshing samples loaded neighbouring chunks, so shared boundary faces
   are removed. Missing chunks are treated as unknown/empty and their boundary
   faces are emitted until neighbours load.
-- The Bevy showcase now exercises the chunk storage and chunk mesher rather
-  than a separate block-only mesh path.
+- The game keeps the world in a `VoxelWorld` resource with one mesh entity
+  per chunk. Block edits mark the edited chunk and, on chunk boundaries, the
+  neighbouring chunks dirty; dirty chunks are re-meshed once per frame.
+- `world_core` provides the shared spatial queries: DDA voxel raycasting
+  (shape-aware, so slabs are targeted by their real box) and per-axis AABB
+  movement against block collision boxes (walking player, later mobs).
 
 ## Platform constraints
 
@@ -39,9 +43,9 @@ budgets are complete.
 ## Next milestones
 
 1. Greedy merging of compatible full-block faces while preserving material and UV correctness.
-2. Dirty-chunk invalidation when a block or neighbouring chunk changes.
+2. Dirty-chunk invalidation when a neighbouring chunk loads or unloads.
 3. Deterministic smooth terrain noise and biome-aware world generation.
 4. Background chunk generation/meshing with bounded worker scheduling.
 5. Chunk streaming, LOD and memory budgets.
-6. Player collision, block interaction and Android touch controls.
+6. Android touch polish: jump button, walking mode, block picker.
 7. Replace prototype atlas with texture arrays or another repeat-safe material pipeline.

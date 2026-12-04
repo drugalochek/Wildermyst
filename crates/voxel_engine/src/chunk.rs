@@ -8,7 +8,9 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use world_core::{BlockId, BlockPos, BlockRegistry, ChunkDimensions, ChunkPos, LocalBlockPos};
+use world_core::{
+    BlockFace, BlockId, BlockPos, BlockRegistry, CellBox, ChunkDimensions, ChunkPos, LocalBlockPos,
+};
 
 use crate::{AtlasLayout, MeshData, mesh_block, visible_faces};
 
@@ -126,6 +128,59 @@ impl ChunkMap {
         let (chunk_position, local_position) = self.dimensions.split(world_position);
         self.chunks.get(&chunk_position)?.get(local_position)
     }
+
+    /// Positions of all loaded chunks (unordered).
+    pub fn positions(&self) -> impl Iterator<Item = ChunkPos> + '_ {
+        self.chunks.keys().copied()
+    }
+
+    /// Writes `block` at a world position and returns the previous block.
+    ///
+    /// Writing a non-air block into an unloaded chunk creates an empty chunk
+    /// there first; writing air into an unloaded chunk changes nothing.
+    pub fn set_block(&mut self, world_position: BlockPos, block: BlockId) -> BlockId {
+        let (chunk_position, local_position) = self.dimensions.split(world_position);
+        let dimensions = self.dimensions;
+        let chunk = match self.chunks.get_mut(&chunk_position) {
+            Some(chunk) => chunk,
+            None if block.is_air() => return BlockId::AIR,
+            None => self.chunks.entry(chunk_position).or_insert_with(|| Chunk::new(dimensions)),
+        };
+        let previous = chunk.get(local_position).unwrap_or(BlockId::AIR);
+        let written = chunk.set(local_position, block);
+        debug_assert!(written, "split() always yields an in-bounds local position");
+        previous
+    }
+
+    /// Loaded chunks whose meshes can change when the block at
+    /// `world_position` changes: its own chunk, plus each face-adjacent chunk
+    /// when the block lies on that chunk boundary. Sorted and deduplicated.
+    pub fn affected_chunks(&self, world_position: BlockPos) -> Vec<ChunkPos> {
+        let own = self.dimensions.chunk_of(world_position);
+        let mut affected: Vec<ChunkPos> = std::iter::once(own)
+            .chain(
+                BlockFace::ALL
+                    .into_iter()
+                    .map(|face| self.dimensions.chunk_of(world_position.neighbor(face))),
+            )
+            .filter(|position| self.chunks.contains_key(position))
+            .collect();
+        affected.sort_unstable();
+        affected.dedup();
+        affected
+    }
+
+    /// Collision box of the block at `world_position` (cell-local), `None`
+    /// for air, non-solid blocks and unloaded chunks.
+    pub fn collision_box_at(&self, registry: &BlockRegistry, world_position: BlockPos) -> Option<CellBox> {
+        let definition = registry.get_or_air(self.block_at(world_position)?);
+        if definition.solid { definition.shape.cell_box() } else { None }
+    }
+
+    /// Shape box used for targeting (raycasts): any non-empty block.
+    pub fn target_box_at(&self, registry: &BlockRegistry, world_position: BlockPos) -> Option<CellBox> {
+        registry.get_or_air(self.block_at(world_position)?).shape.cell_box()
+    }
 }
 
 /// Builds one chunk mesh in chunk-local coordinates.
@@ -231,6 +286,41 @@ mod tests {
         map.insert(ChunkPos::new(-1, 0, 0), chunk).unwrap();
         assert_eq!(map.block_at(BlockPos::new(-1, 0, 0)), Some(BlockId(4)));
         assert_eq!(map.block_at(BlockPos::new(0, 0, 0)), None);
+    }
+
+    #[test]
+    fn set_block_creates_chunks_and_reports_affected_neighbours() {
+        let dims = dimensions();
+        let mut map = ChunkMap::new(dims);
+        // Air into an unloaded chunk is a no-op.
+        assert_eq!(map.set_block(BlockPos::new(3, 3, 3), BlockId::AIR), BlockId::AIR);
+        assert!(map.is_empty());
+        // A real block creates the chunk; overwriting returns the old id.
+        assert_eq!(map.set_block(BlockPos::new(-1, 3, 3), BlockId(2)), BlockId::AIR);
+        assert_eq!(map.set_block(BlockPos::new(-1, 3, 3), BlockId(5)), BlockId(2));
+        assert_eq!(map.block_at(BlockPos::new(-1, 3, 3)), Some(BlockId(5)));
+        assert_eq!(map.positions().collect::<Vec<_>>(), vec![ChunkPos::new(-1, 0, 0)]);
+
+        map.set_block(BlockPos::new(0, 3, 3), BlockId(2));
+        // x = -1 is the +X boundary of chunk -1 and touches chunk 0.
+        assert_eq!(
+            map.affected_chunks(BlockPos::new(-1, 3, 3)),
+            vec![ChunkPos::new(-1, 0, 0), ChunkPos::new(0, 0, 0)]
+        );
+        // Interior cell only affects its own chunk.
+        assert_eq!(map.affected_chunks(BlockPos::new(-4, 3, 3)), vec![ChunkPos::new(-1, 0, 0)]);
+    }
+
+    #[test]
+    fn collision_and_target_boxes_follow_block_definitions() {
+        let dims = dimensions();
+        let (registry, stone) = registry();
+        let mut map = ChunkMap::new(dims);
+        map.set_block(BlockPos::new(1, 1, 1), stone);
+        assert_eq!(map.collision_box_at(&registry, BlockPos::new(1, 1, 1)), Some(CellBox::UNIT));
+        assert_eq!(map.target_box_at(&registry, BlockPos::new(1, 1, 1)), Some(CellBox::UNIT));
+        assert_eq!(map.collision_box_at(&registry, BlockPos::new(2, 1, 1)), None);
+        assert_eq!(map.collision_box_at(&registry, BlockPos::new(100, 1, 1)), None);
     }
 
     #[test]
