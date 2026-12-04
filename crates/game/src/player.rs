@@ -16,6 +16,8 @@ use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 pub struct ControlSettings {
     /// Radians per pixel of mouse movement.
     pub mouse_sensitivity: f32,
+    /// Radians per logical pixel of a look drag on a touch screen.
+    pub touch_sensitivity: f32,
     /// Blocks per second.
     pub walk_speed: f32,
     pub sprint_multiplier: f32,
@@ -27,6 +29,7 @@ impl Default for ControlSettings {
     fn default() -> Self {
         ControlSettings {
             mouse_sensitivity: 0.0022,
+            touch_sensitivity: 0.005,
             walk_speed: 6.0,
             sprint_multiplier: 3.0,
             fov_degrees: 75.0,
@@ -105,6 +108,9 @@ fn spawn_player_camera(mut commands: Commands, settings: Res<ControlSettings>) {
         }),
         Transform::from_xyz(0.5, 1.0 + EYE_HEIGHT, 6.0).with_rotation(controller.rotation()),
         controller,
+        // MSAA makes some Android GPUs/drivers fail (bevyengine/bevy#8229).
+        #[cfg(target_os = "android")]
+        Msaa::Off,
     ));
 }
 
