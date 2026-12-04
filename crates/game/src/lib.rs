@@ -1,10 +1,12 @@
 //! Bevy application layer for Wildermyst.
 
 pub mod blocks;
+pub mod interaction;
 pub mod player;
 pub mod render_bridge;
 pub mod showcase;
 pub mod touch;
+pub mod world;
 
 use bevy::prelude::*;
 
@@ -16,7 +18,9 @@ impl Plugin for WildermystPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((
             blocks::BlocksPlugin,
+            world::VoxelWorldPlugin,
             player::PlayerPlugin,
+            interaction::InteractionPlugin,
             touch::TouchControlsPlugin,
             showcase::ShowcasePlugin,
         ));

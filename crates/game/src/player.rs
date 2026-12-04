@@ -1,15 +1,23 @@
-//! First-person camera and basic controls.
+//! First-person camera and movement.
 //!
-//! Stage 1 uses a free-flying controller: there is no voxel collision yet
-//! (it arrives with the Chunk System in stage 2), so the player is a camera
-//! with mouse look and WASD movement. The math lives in pure functions so it
-//! stays testable and reusable by the future physical controller.
+//! Two movement modes share the same camera and look controls:
+//! - **walking**: gravity, jumping and voxel collision (the player is a
+//!   0.6 × 1.8 block box resolved by `world_core::move_aabb`);
+//! - **flying**: free flight without collision, handy for building and
+//!   inspecting the world.
+//!
+//! The math lives in pure functions so it stays testable without a window.
 
 use std::f32::consts::FRAC_PI_2;
 
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
+use world_core::{Aabb, move_aabb};
+
+use crate::blocks::Blocks;
+use crate::touch::TouchControls;
+use crate::world::VoxelWorld;
 
 /// Tunable controller settings.
 #[derive(Resource, Clone, Debug)]
@@ -51,6 +59,50 @@ pub const MAX_PITCH: f32 = FRAC_PI_2 - 0.01;
 
 /// Eye height above the feet, in blocks.
 pub const EYE_HEIGHT: f32 = 1.62;
+/// Width (x and z) of the player's collision box, in blocks.
+pub const PLAYER_WIDTH: f32 = 0.6;
+/// Height of the player's collision box, in blocks.
+pub const PLAYER_HEIGHT: f32 = 1.8;
+/// Downward acceleration while walking, blocks/s².
+pub const GRAVITY: f32 = 28.0;
+/// Initial upward speed of a jump, blocks/s (≈ 1.3 blocks high).
+pub const JUMP_SPEED: f32 = 8.5;
+/// Fastest possible fall, blocks/s.
+pub const TERMINAL_SPEED: f32 = 60.0;
+/// Speed multiplier while sprinting in walking mode.
+pub const WALK_SPRINT_MULTIPLIER: f32 = 1.6;
+/// Falling below this height respawns the player.
+pub const RESPAWN_BELOW_Y: f32 = -48.0;
+/// Where the player's eyes start (feet on the test platform, top at y = 1).
+pub const SPAWN_EYE: Vec3 = Vec3::new(0.5, 1.0 + EYE_HEIGHT, 6.0);
+
+/// Current movement mode; `F` toggles it on desktop.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MovementMode {
+    Walking,
+    Flying,
+}
+
+impl Default for MovementMode {
+    /// Phones start flying: the touch controls have no jump button yet.
+    fn default() -> Self {
+        if cfg!(target_os = "android") { MovementMode::Flying } else { MovementMode::Walking }
+    }
+}
+
+/// Physical state of the walking player.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct PlayerBody {
+    /// Blocks per second, positive = up.
+    pub vertical_velocity: f32,
+    /// Standing on a solid surface (set by the last walking step).
+    pub on_ground: bool,
+}
+
+/// Collision box of a player whose eyes are at `eye`.
+pub fn player_aabb(eye: Vec3) -> Aabb {
+    Aabb::from_feet([eye.x, eye.y - EYE_HEIGHT, eye.z], PLAYER_WIDTH, PLAYER_HEIGHT)
+}
 
 impl FirstPersonController {
     /// Applies a mouse delta (pixels; +x right, +y down).
@@ -90,8 +142,12 @@ pub struct PlayerPlugin;
 impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ControlSettings>()
+            .init_resource::<MovementMode>()
             .add_systems(Startup, spawn_player_camera)
-            .add_systems(Update, (toggle_cursor_grab, mouse_look, fly_movement).chain());
+            .add_systems(
+                Update,
+                (toggle_cursor_grab, toggle_movement_mode, mouse_look, fly_movement, walk_movement).chain(),
+            );
     }
 }
 
@@ -106,8 +162,9 @@ fn spawn_player_camera(mut commands: Commands, settings: Res<ControlSettings>) {
             near: 0.05,
             ..default()
         }),
-        Transform::from_xyz(0.5, 1.0 + EYE_HEIGHT, 6.0).with_rotation(controller.rotation()),
+        Transform::from_translation(SPAWN_EYE).with_rotation(controller.rotation()),
         controller,
+        PlayerBody::default(),
         // MSAA makes some Android GPUs/drivers fail (bevyengine/bevy#8229).
         #[cfg(target_os = "android")]
         Msaa::Off,
@@ -115,7 +172,7 @@ fn spawn_player_camera(mut commands: Commands, settings: Res<ControlSettings>) {
 }
 
 /// Left click captures the mouse, Escape releases it.
-fn toggle_cursor_grab(
+pub(crate) fn toggle_cursor_grab(
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
     mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>,
@@ -135,7 +192,26 @@ fn toggle_cursor_grab(
     }
 }
 
-fn cursor_captured(cursor: &Query<&CursorOptions, With<PrimaryWindow>>) -> bool {
+/// `F` switches between walking and flying.
+fn toggle_movement_mode(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut mode: ResMut<MovementMode>,
+    mut bodies: Query<&mut PlayerBody>,
+) {
+    if !keys.just_pressed(KeyCode::KeyF) {
+        return;
+    }
+    *mode = match *mode {
+        MovementMode::Walking => MovementMode::Flying,
+        MovementMode::Flying => MovementMode::Walking,
+    };
+    for mut body in &mut bodies {
+        *body = PlayerBody::default();
+    }
+    info!("movement mode: {:?}", *mode);
+}
+
+pub(crate) fn cursor_captured(cursor: &Query<&CursorOptions, With<PrimaryWindow>>) -> bool {
     cursor.single().is_ok_and(|c| c.grab_mode != CursorGrabMode::None)
 }
 
@@ -158,8 +234,12 @@ fn fly_movement(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     settings: Res<ControlSettings>,
+    mode: Res<MovementMode>,
     mut player: Query<(&FirstPersonController, &mut Transform)>,
 ) {
+    if *mode != MovementMode::Flying {
+        return;
+    }
     let intent = movement_intent(&keys);
     if intent == Vec3::ZERO {
         return;
@@ -168,6 +248,63 @@ fn fly_movement(
     for (controller, mut transform) in &mut player {
         let step = world_direction(intent, controller.yaw) * settings.walk_speed * sprint * time.delta_secs();
         transform.translation += step;
+    }
+}
+
+/// One walking step: horizontal input, gravity, jumping and collision.
+///
+/// Returns the new eye position and body state. `shape_at` is the world's
+/// collision query (see `ChunkMap::collision_box_at`).
+pub fn walk_step(
+    eye: Vec3,
+    mut body: PlayerBody,
+    horizontal_velocity: Vec3,
+    jump: bool,
+    dt: f32,
+    shape_at: impl FnMut(world_core::BlockPos) -> Option<world_core::CellBox>,
+) -> (Vec3, PlayerBody) {
+    if jump && body.on_ground {
+        body.vertical_velocity = JUMP_SPEED;
+    }
+    body.vertical_velocity = (body.vertical_velocity - GRAVITY * dt).max(-TERMINAL_SPEED);
+    let delta = [horizontal_velocity.x * dt, body.vertical_velocity * dt, horizontal_velocity.z * dt];
+    let result = move_aabb(player_aabb(eye), delta, shape_at);
+    body.on_ground = result.landed(delta);
+    if result.blocked[1] {
+        body.vertical_velocity = 0.0;
+    }
+    (eye + Vec3::from_array(result.offset), body)
+}
+
+fn walk_movement(
+    time: Res<Time>,
+    keys: Res<ButtonInput<KeyCode>>,
+    settings: Res<ControlSettings>,
+    mode: Res<MovementMode>,
+    touch: Res<TouchControls>,
+    (world, blocks): (Res<VoxelWorld>, Res<Blocks>),
+    mut player: Query<(&FirstPersonController, &mut Transform, &mut PlayerBody)>,
+) {
+    if *mode != MovementMode::Walking {
+        return;
+    }
+    // Large frame hitches would otherwise turn into huge collision steps.
+    let dt = time.delta_secs().min(0.05);
+    let keys_intent = movement_intent(&keys);
+    let intent = Vec3::new(keys_intent.x + touch.move_intent.x, 0.0, keys_intent.z + touch.move_intent.z);
+    let sprint = if keys.pressed(KeyCode::ControlLeft) { WALK_SPRINT_MULTIPLIER } else { 1.0 };
+    let jump = keys.pressed(KeyCode::Space);
+    for (controller, mut transform, mut body) in &mut player {
+        let velocity = world_direction(intent, controller.yaw) * settings.walk_speed * sprint;
+        let (eye, next) = walk_step(transform.translation, *body, velocity, jump, dt, |position| {
+            world.chunks().collision_box_at(&blocks.0, position)
+        });
+        transform.translation = eye;
+        *body = next;
+        if transform.translation.y < RESPAWN_BELOW_Y {
+            transform.translation = SPAWN_EYE;
+            *body = PlayerBody::default();
+        }
     }
 }
 
@@ -193,6 +330,46 @@ mod tests {
         assert!(cam_forward.abs_diff_eq(move_forward, 1e-5));
         let cam_right = c.rotation() * Vec3::X;
         assert!(cam_right.abs_diff_eq(world_direction(Vec3::X, c.yaw), 1e-5));
+    }
+
+    /// Solid floor whose top is at y = 1 (like the test platform).
+    fn platform(p: world_core::BlockPos) -> Option<world_core::CellBox> {
+        (p.y <= 0).then_some(world_core::CellBox::UNIT)
+    }
+
+    #[test]
+    fn walking_player_falls_lands_and_jumps() {
+        let mut eye = SPAWN_EYE + Vec3::Y * 3.0;
+        let mut body = PlayerBody::default();
+        for _ in 0..120 {
+            (eye, body) = walk_step(eye, body, Vec3::ZERO, false, 1.0 / 60.0, platform);
+        }
+        assert!(body.on_ground);
+        let feet = eye.y - EYE_HEIGHT;
+        assert!((feet - 1.0).abs() < 0.01, "feet at {feet}");
+
+        // Jump: rises about JUMP_SPEED² / 2g ≈ 1.29 blocks, then lands again.
+        let mut peak = feet;
+        (eye, body) = walk_step(eye, body, Vec3::ZERO, true, 1.0 / 60.0, platform);
+        assert!(!body.on_ground);
+        for _ in 0..120 {
+            (eye, body) = walk_step(eye, body, Vec3::ZERO, false, 1.0 / 60.0, platform);
+            peak = peak.max(eye.y - EYE_HEIGHT);
+        }
+        assert!(body.on_ground);
+        assert!((1.1..1.5).contains(&(peak - 1.0)), "jump height {}", peak - 1.0);
+    }
+
+    #[test]
+    fn walking_player_is_stopped_by_walls() {
+        let wall = |p: world_core::BlockPos| (p.y <= 0 || p.z == 3).then_some(world_core::CellBox::UNIT);
+        let mut eye = Vec3::new(0.5, 1.0 + EYE_HEIGHT + 0.001, 0.5);
+        let mut body = PlayerBody::default();
+        for _ in 0..120 {
+            (eye, body) = walk_step(eye, body, Vec3::new(0.0, 0.0, 6.0), false, 1.0 / 60.0, wall);
+        }
+        assert!(player_aabb(eye).max[2] <= 3.0, "walked into the wall: {eye}");
+        assert!(eye.z > 2.5, "should reach the wall: {eye}");
     }
 
     #[test]

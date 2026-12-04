@@ -1,22 +1,21 @@
 //! Stage-1 test scene: the first voxel blocks, lighting and sky.
 //!
-//! The showcase remains a small deterministic test layout, but it now flows
-//! through the real chunk storage and cross-chunk mesher. It is temporary
-//! presentation code; chunk streaming will replace the hard-coded layout.
+//! The showcase is a small deterministic test layout written into the
+//! runtime [`VoxelWorld`] (real chunk storage, per-chunk meshes, editable).
+//! It is temporary content; world generation and chunk streaming will
+//! replace the hard-coded layout.
 
 use std::collections::HashMap;
 
 use bevy::prelude::*;
-use voxel_engine::{AtlasLayout, Chunk, ChunkMap, MeshData, mesh_chunk};
-use world_core::{BlockId, BlockPos, BlockRegistry, ChunkDimensions};
+use world_core::{BlockId, BlockPos};
 
-use crate::blocks::{BlockRenderAssets, Blocks, PrototypeBlocks};
-use crate::render_bridge::mesh_from_data;
+use crate::blocks::PrototypeBlocks;
+use crate::world::VoxelWorld;
 
 /// Half-size of the grass platform (platform is `(2 * R + 1)²` blocks).
-const PLATFORM_RADIUS: i32 = 6;
-/// Small test chunks keep the showcase exercising chunk seams in a compact area.
-const SHOWCASE_CHUNK_EDGE: u32 = 8;
+/// Spans several chunks, so edits along chunk seams can be tested.
+const PLATFORM_RADIUS: i32 = 12;
 
 pub struct ShowcasePlugin;
 
@@ -28,7 +27,7 @@ impl Plugin for ShowcasePlugin {
                 brightness: 400.0,
                 ..default()
             })
-            .add_systems(Startup, (spawn_test_blocks, spawn_sun));
+            .add_systems(Startup, (build_test_world, spawn_sun));
     }
 }
 
@@ -52,69 +51,14 @@ pub fn test_layout(ids: &PrototypeBlocks) -> HashMap<BlockPos, BlockId> {
     blocks
 }
 
-/// Builds the test layout through the production chunk storage and mesher.
-///
-/// The returned showcase mesh is in world coordinates for the single preview
-/// entity. The runtime chunk renderer will keep one mesh/entity per chunk.
-pub fn mesh_layout(
-    blocks: &HashMap<BlockPos, BlockId>,
-    registry: &BlockRegistry,
-    atlas: &AtlasLayout,
-) -> MeshData {
-    let dimensions =
-        ChunkDimensions::new(SHOWCASE_CHUNK_EDGE).expect("showcase chunk edge is a supported power of two");
-    let mut chunks = ChunkMap::new(dimensions);
-    let mut chunk_positions = Vec::new();
-
-    for (&world_position, &block_id) in blocks {
-        let (chunk_position, local_position) = dimensions.split(world_position);
-        if chunks.get(chunk_position).is_none() {
-            chunks
-                .insert(chunk_position, Chunk::new(dimensions))
-                .expect("all showcase chunks use the same dimensions");
-            chunk_positions.push(chunk_position);
-        }
-        let stored = chunks.get_mut(chunk_position).expect("chunk was inserted before writing");
-        // Do not put side effects inside debug_assert!: release builds remove
-        // the entire expression, which would leave every showcase chunk empty.
-        let written = stored.set(local_position, block_id);
-        debug_assert!(written, "showcase block must fit inside its chunk");
-    }
-
-    // Stable ordering makes preview mesh generation deterministic despite the
-    // input HashMap's randomized iteration order.
-    chunk_positions.sort_unstable();
-
-    let mut mesh = MeshData::new();
-    for chunk_position in chunk_positions {
-        let mut chunk_mesh = mesh_chunk(chunk_position, &chunks, registry, atlas);
-        let origin = dimensions.chunk_origin(chunk_position);
-        for position in &mut chunk_mesh.positions {
-            position[0] += origin.x as f32;
-            position[1] += origin.y as f32;
-            position[2] += origin.z as f32;
-        }
-        mesh.append(&chunk_mesh);
-    }
-    mesh
-}
-
-fn spawn_test_blocks(
-    mut commands: Commands,
-    blocks: Res<Blocks>,
-    ids: Res<PrototypeBlocks>,
-    render: Res<BlockRenderAssets>,
-    mut meshes: ResMut<Assets<Mesh>>,
-) {
+/// Writes the test layout into the runtime world; the world plugin meshes
+/// the touched chunks on the next frame.
+fn build_test_world(mut world: ResMut<VoxelWorld>, ids: Res<PrototypeBlocks>) {
     let layout = test_layout(&ids);
-    let data = mesh_layout(&layout, &blocks, &render.atlas);
-    info!("test scene: {} blocks -> {} quads across chunk meshes", layout.len(), data.triangle_count() / 2);
-    commands.spawn((
-        Name::new("Test Blocks"),
-        Mesh3d(meshes.add(mesh_from_data(data))),
-        MeshMaterial3d(render.opaque_material.clone()),
-        Transform::IDENTITY,
-    ));
+    for (&position, &block) in &layout {
+        world.set_block(position, block);
+    }
+    info!("test scene: {} blocks in {} chunks", layout.len(), world.dirty_chunks().count());
 }
 
 fn spawn_sun(mut commands: Commands) {
@@ -135,16 +79,26 @@ fn spawn_sun(mut commands: Commands) {
 mod tests {
     use super::*;
     use crate::blocks::prototype_registry;
+    use voxel_engine::{AtlasLayout, mesh_chunk};
 
     #[test]
-    fn showcase_uses_chunk_mesher_and_culls_hidden_faces() {
+    fn showcase_chunks_mesh_and_cull_hidden_faces() {
         let (registry, ids) = prototype_registry();
         let layout = test_layout(&ids);
+        let mut world = VoxelWorld::default();
+        for (&position, &block) in &layout {
+            world.set_block(position, block);
+        }
         let atlas = AtlasLayout::for_tile_count(4, 16);
-        let mesh = mesh_layout(&layout, &registry, &atlas);
-        assert!(mesh.validate().is_ok());
-        let quads = mesh.triangle_count() / 2;
-        assert!(quads > 0, "showcase mesh must contain visible voxel faces");
+        let chunks: Vec<_> = world.dirty_chunks().collect();
+        assert!(chunks.len() > 1, "the platform must span chunk seams");
+        let mut quads = 0;
+        for position in chunks {
+            let mesh = mesh_chunk(position, world.chunks(), &registry, &atlas);
+            assert!(mesh.validate().is_ok());
+            quads += mesh.triangle_count() / 2;
+        }
+        assert!(quads > 0, "showcase must contain visible voxel faces");
         // Far fewer quads than 6 per block: interior and chunk-border faces are culled.
         assert!(quads < layout.len() * 6 / 2, "{quads} quads for {} blocks", layout.len());
     }
