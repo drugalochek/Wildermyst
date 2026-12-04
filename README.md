@@ -44,5 +44,15 @@ The Android project uses the Gradle template matching Bevy 0.20.1.
 - Space / Left Shift: fly up / down.
 - Left Ctrl: sprint.
 
+On phones and tablets (Android):
+
+- Left half of the screen: virtual stick. Put a finger down anywhere on the
+  left half and drag to move; forward follows the camera direction, so look
+  up or down while moving forward to fly up or down.
+- Right half of the screen: drag to look around.
+
+The Android build runs full screen with MSAA and shadow maps disabled, which
+avoids known crashes on some mobile GPUs.
+
 The current controller is intentionally free-flying; voxel collision, chunk
-streaming, editing and mobile touch controls are later engine stages.
+streaming and editing are later engine stages.

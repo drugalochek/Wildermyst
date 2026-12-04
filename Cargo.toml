@@ -32,6 +32,7 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "bevy_color",
     "keyboard",
     "mouse",
+    "touch",
     "tonemapping_luts",
     "zstd_rust",
     "android-game-activity",

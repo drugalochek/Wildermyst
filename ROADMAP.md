@@ -31,6 +31,7 @@
 ## Stage 4: gameplay and platforms
 
 - [ ] Shared PC controls with sensitivity and key rebinding.
-- [ ] Android touch controls and mobile graphics/memory profiles.
+- [x] Basic Android touch controls (virtual stick + look drag).
+- [ ] Mobile graphics/memory profiles.
 - [ ] Inventory, crafting, survival systems and persistence.
 - [ ] Performance profiling and release builds for Windows and Android.

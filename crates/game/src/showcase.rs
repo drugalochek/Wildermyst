@@ -122,7 +122,8 @@ fn spawn_sun(mut commands: Commands) {
         Name::new("Sun"),
         DirectionalLight {
             illuminance: light_consts::lux::FULL_DAYLIGHT,
-            shadow_maps_enabled: true,
+            // Shadow maps crash some Android devices (bevyengine/bevy#8214).
+            shadow_maps_enabled: cfg!(not(target_os = "android")),
             ..default()
         },
         // Low morning sun from the south-east: long shadows show block shapes.

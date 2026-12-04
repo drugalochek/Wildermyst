@@ -4,6 +4,7 @@ pub mod blocks;
 pub mod player;
 pub mod render_bridge;
 pub mod showcase;
+pub mod touch;
 
 use bevy::prelude::*;
 
@@ -13,7 +14,12 @@ pub struct WildermystPlugin;
 
 impl Plugin for WildermystPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((blocks::BlocksPlugin, player::PlayerPlugin, showcase::ShowcasePlugin));
+        app.add_plugins((
+            blocks::BlocksPlugin,
+            player::PlayerPlugin,
+            touch::TouchControlsPlugin,
+            showcase::ShowcasePlugin,
+        ));
     }
 }
 
@@ -28,6 +34,9 @@ pub fn main() {
             primary_window: Some(Window {
                 title: GAME_TITLE.to_owned(),
                 resolution: (1280, 720).into(),
+                // Phones always run the game full screen.
+                #[cfg(target_os = "android")]
+                mode: bevy::window::WindowMode::BorderlessFullscreen(bevy::window::MonitorSelection::Primary),
                 ..default()
             }),
             ..default()

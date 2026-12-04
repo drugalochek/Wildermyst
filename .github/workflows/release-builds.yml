@@ -57,7 +57,12 @@ jobs:
       - name: Configure Android application
         shell: bash
         run: |
-          sed -i 's/bevy_mobile_example/wildermyst/g' android/app/src/main/AndroidManifest.xml
+          # The Bevy template names its native library `bevy_mobile_example` in
+          # both the manifest and MainActivity.java (System.loadLibrary). Every
+          # reference must point at libwildermyst.so, otherwise the app dies at
+          # launch with UnsatisfiedLinkError.
+          grep -rl 'bevy_mobile_example' android | xargs -r sed -i 's/bevy_mobile_example/wildermyst/g'
+          sed -i 's/android:label="Bevy Example"/android:label="Wildermyst"/' android/app/src/main/AndroidManifest.xml
           sed -i 's/applicationId "org.bevyengine.example"/applicationId "com.wildermyst.game"/' android/app/build.gradle
           python3 - <<'PY'
           from pathlib import Path
@@ -67,11 +72,26 @@ jobs:
           text = text.replace('android:roundIcon="@mipmap/ic_launcher"', '')
           manifest.write_text(text)
           PY
+          if grep -rn 'bevy_mobile_example\|Bevy Example' android/app/src android/app/build.gradle; then
+            echo "::error::Android template still references the Bevy example"
+            exit 1
+          fi
+          grep -n 'loadLibrary("wildermyst")' android/app/src/main/java/org/bevyengine/example/MainActivity.java
       - name: Build native Android library
         run: cargo ndk -t arm64-v8a -P 31 -o android/app/src/main/jniLibs build --release -p wildermyst --lib
       - name: Build APK
         working-directory: android
         run: ./gradlew --no-daemon assembleDebug
+      - name: Verify APK contents
+        shell: bash
+        run: |
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          unzip -l "$apk" | grep -q 'lib/arm64-v8a/libwildermyst.so' || { echo "::error::libwildermyst.so missing from APK"; exit 1; }
+          if unzip -p "$apk" 'classes*.dex' | grep -aq 'bevy_mobile_example'; then
+            echo "::error::APK still loads bevy_mobile_example"; exit 1
+          fi
+          unzip -p "$apk" 'classes*.dex' | grep -aq 'wildermyst' || { echo "::error::APK does not load libwildermyst"; exit 1; }
+          echo "APK OK: $(du -h "$apk" | cut -f1)"
       - uses: actions/upload-artifact@v6
         with:
           name: Wildermyst-Android-ARM64
