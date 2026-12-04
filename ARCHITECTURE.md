@@ -1,45 +1,47 @@
-# Wildermyst — Architecture
+# Wildermyst architecture
 
-Status: Stage 1 (Foundation). Engine: **Bevy 0.20.1**, Rust **1.97.1**, edition 2024.
+## Workspace responsibilities
 
-## Principles
+- `crates/world_core`: the single source of truth for block ids and definitions,
+  shapes, face rules, world/chunk/local coordinates, chunk dimensions and stable hashing.
+- `crates/voxel_engine`: compact `BlockId` chunk storage, loaded-chunk lookup,
+  neighbour-aware block meshing, mesh buffers, atlas UVs and procedural prototype textures.
+- `crates/game`: Bevy application, input/presentation plugins and the adapter that
+  uploads engine-independent mesh and image data to Bevy assets.
 
-- The world is strictly cubic: every block shape is an axis-aligned part of a unit cell
-  (full block, slab; stairs and decorative slopes follow as new `BlockShape` variants).
-- Blocks are data (`BlockId` in arrays), never ECS entities. Same for grass blades later.
-- Engine-agnostic core: world data and voxel algorithms do not depend on Bevy, so they
-  run in background tasks and are covered by plain unit tests.
-- Determinism: all pseudo-randomness goes through `world_core::hash` (SplitMix64-based,
-  platform-independent), a prerequisite for "same seed → same world".
-- Crates are split only when an interface is stable (start with few large crates).
+The voxel engine must not define a second block identity, coordinate system or
+chunk-dimension type. The world model remains independent of Bevy and shared by
+desktop and Android.
 
-## Crates
+## Current foundation
 
-| Crate | Depends on | Responsibility |
-|---|---|---|
-| `world_core` | — | `BlockId`/`BlockKey`, `BlockShape`, `RenderLayer`, `BlockDefinition`, `BlockRegistry`, `BlockFace`/`FaceMask`, `BlockPos`/`ChunkPos`/`LocalBlockPos`, `ChunkDimensions` (configurable, default 32³), deterministic hashing |
-| `voxel_engine` | `world_core` | `MeshData`, block mesher with neighbour-aware face culling and slab UV cropping, `AtlasLayout`, procedural prototype textures |
-| `wildermyst` (`crates/game`) | Bevy + both | Bevy plugins: `BlocksPlugin`, `PlayerPlugin`, `ShowcasePlugin`; `render_bridge` converts `MeshData`/`RgbaImage` to Bevy `Mesh`/`Image` |
+- Rust workspace, Bevy 0.20.1 and shared desktop/Android application entry point.
+- `BlockRegistry` owns definitions; chunks store only compact `BlockId` values.
+- `ChunkDimensions` is a validated power-of-two cube (8–64, default 32³).
+- World-to-chunk conversion uses signed coordinates and works across zero.
+- Chunk storage uses the canonical X-fastest, then Z, then Y indexing from
+  `world_core`.
+- The block mesher supports full blocks and half-height slabs, per-face texture
+  slots, UV cropping and neighbour-aware face visibility.
+- Chunk meshing samples loaded neighbouring chunks, so shared boundary faces
+  are removed. Missing chunks are treated as unknown/empty and their boundary
+  faces are emitted until neighbours load.
+- The Bevy showcase now exercises the chunk storage and chunk mesher rather
+  than a separate block-only mesh path.
 
-Planned crates (created when needed): `world_generation`, `geography`, `hydrology`,
-`geology`, `vegetation`, `ecosystem`, `fantasy`, `gameplay`, `persistence`.
+## Platform constraints
 
-## Key decisions
+Desktop and Android use the same world and gameplay code. Platform adapters
+must not fork simulation rules. Android remains a real build target, but APK
+packaging alone does not mean touch controls, mobile graphics tuning or memory
+budgets are complete.
 
-- **Runtime ids vs. stable keys.** `BlockId(u16)` is assigned by registration order and is
-  not stable across versions; saves will store a per-chunk palette of `BlockKey`s.
-- **Chunk indexing.** X fastest, then Z, then Y (horizontal layers contiguous).
-  Power-of-two edge (8–64) → world↔chunk conversion via shift/mask, correct for negatives.
-- **Face culling rule.** A face is hidden only if it lies on the cell boundary *and* the
-  neighbour is `Opaque` and fully covers the opposite side (a slab never hides a full side).
-- **Textures.** Prototype uses one atlas + nearest sampling + one shared `StandardMaterial`
-  (batched draw calls). To be replaced by a texture array (no bleeding, proper mipmaps).
-- **Bevy features.** Lean explicit feature list in the workspace; `--features full` enables
-  Bevy's 3D/UI/audio bundles and Wayland.
-- **Coordinates.** Bevy convention: right-handed, +Y up, camera looks along −Z.
+## Next milestones
 
-## Stage-1 temporary parts
-
-- `showcase.rs` — small hard-coded block map meshed into one mesh. Replaced by the Chunk System.
-- `PlayerPlugin` — free-flying camera (no collisions until stage 2).
-- Hard-coded prototype block list — moves to `data/blocks/` definitions.
+1. Greedy merging of compatible full-block faces while preserving material and UV correctness.
+2. Dirty-chunk invalidation when a block or neighbouring chunk changes.
+3. Deterministic smooth terrain noise and biome-aware world generation.
+4. Background chunk generation/meshing with bounded worker scheduling.
+5. Chunk streaming, LOD and memory budgets.
+6. Player collision, block interaction and Android touch controls.
+7. Replace prototype atlas with texture arrays or another repeat-safe material pipeline.

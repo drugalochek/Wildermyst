@@ -15,7 +15,7 @@ desktop and Android.
 
 ## Current foundation
 
-- Rust workspace, Bevy 0.20.1 and shared desktop/Android entry point.
+- Rust workspace, Bevy 0.20.1 and shared desktop/Android application entry point.
 - `BlockRegistry` owns definitions; chunks store only compact `BlockId` values.
 - `ChunkDimensions` is a validated power-of-two cube (8–64, default 32³).
 - World-to-chunk conversion uses signed coordinates and works across zero.
@@ -26,6 +26,8 @@ desktop and Android.
 - Chunk meshing samples loaded neighbouring chunks, so shared boundary faces
   are removed. Missing chunks are treated as unknown/empty and their boundary
   faces are emitted until neighbours load.
+- The Bevy showcase now exercises the chunk storage and chunk mesher rather
+  than a separate block-only mesh path.
 
 ## Platform constraints
 
