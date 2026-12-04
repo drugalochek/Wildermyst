@@ -1,0 +1,9 @@
+[package]
+name = "wildermyst"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bevy.workspace = true
+voxel_engine.workspace = true
