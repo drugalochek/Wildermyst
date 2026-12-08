@@ -2,7 +2,6 @@
 use std::f32::consts::FRAC_PI_2;
 use bevy::input::{mouse::AccumulatedMouseMotion, touch::Touches};
 use bevy::prelude::*;
-use bevy::ui::prelude::*;
 use bevy::ui::widget::Text;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
@@ -52,7 +51,7 @@ pub struct MobileInput {
 #[derive(Resource, Default)]
 struct TouchTracker {
     move_finger: Option<u64>,
-    look_finger: Option<TouchId>,
+    look_finger: Option<u64>,
     move_origin: Vec2,
     last_look_position: Vec2,
 }
