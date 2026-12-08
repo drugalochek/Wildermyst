@@ -14,26 +14,10 @@ publish = false
 world_core = { path = "crates/world_core" }
 voxel_engine = { path = "crates/voxel_engine" }
 bevy = { version = "0.20.1", default-features = false, features = [
-    "std",
-    "multi_threaded",
-    "async_executor",
-    "bevy_asset",
-    "bevy_log",
-    "bevy_winit",
-    "x11",
-    "bevy_window",
-    "bevy_render",
-    "bevy_core_pipeline",
-    "bevy_pbr",
-    "bevy_mesh",
-    "bevy_image",
-    "bevy_camera",
-    "bevy_light",
-    "bevy_color",
-    "keyboard",
-    "mouse",
-    "tonemapping_luts",
-    "zstd_rust",
+    "std", "multi_threaded", "async_executor", "bevy_asset", "bevy_log", "bevy_winit",
+    "x11", "bevy_window", "bevy_render", "bevy_core_pipeline", "bevy_pbr", "bevy_mesh",
+    "bevy_image", "bevy_camera", "bevy_light", "bevy_color", "bevy_ui", "bevy_text",
+    "default_font", "keyboard", "mouse", "touch", "tonemapping_luts", "zstd_rust",
     "android-game-activity",
 ] }
 

@@ -26,17 +26,8 @@ desktop and Android.
 - Chunk meshing samples loaded neighbouring chunks, so shared boundary faces
   are removed. Missing chunks are treated as unknown/empty and their boundary
   faces are emitted until neighbours load.
-- The Bevy showcase exercises chunk storage and the chunk mesher.
-
-## Player camera foundation
-
-- One player root owns movement and yaw; the child camera owns pitch.
-- Press `V` to switch between first-person eye position and third-person orbit.
-- Both views share mouse look, movement direction, sprint and sensitivity.
-- Third-person camera distance is stored in `PlayerView` and defaults to 4.25 blocks.
-- The current player controller is still a free-flying prototype. Player collision,
-  camera obstruction, touch UI, character scene loading and animation playback
-  are separate follow-up work; this camera switch does not imply those systems exist.
+- The Bevy showcase now exercises the chunk storage and chunk mesher rather
+  than a separate block-only mesh path.
 
 ## Platform constraints
 
@@ -53,5 +44,4 @@ budgets are complete.
 4. Background chunk generation/meshing with bounded worker scheduling.
 5. Chunk streaming, LOD and memory budgets.
 6. Player collision, block interaction and Android touch controls.
-7. Import the player GLB, bind its animation clips to movement/action states, and hide the head mesh in FPS.
-8. Replace prototype atlas with texture arrays or another repeat-safe material pipeline.
+7. Replace prototype atlas with texture arrays or another repeat-safe material pipeline.
