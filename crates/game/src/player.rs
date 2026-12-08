@@ -1,6 +1,6 @@
 //! Shared player controller and Android touch controls.
 use std::f32::consts::FRAC_PI_2;
-use bevy::input::{mouse::AccumulatedMouseMotion, touch::{TouchId, Touches}};
+use bevy::input::{mouse::AccumulatedMouseMotion, touch::Touches};
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
@@ -49,7 +49,7 @@ pub struct MobileInput {
 }
 #[derive(Resource, Default)]
 struct TouchTracker {
-    move_finger: Option<TouchId>,
+    move_finger: Option<u64>,
     look_finger: Option<TouchId>,
     move_origin: Vec2,
     last_look_position: Vec2,
@@ -148,7 +148,7 @@ fn hud_button(parent: &mut ChildSpawnerCommands, label: &'static str,
         BackgroundColor(Color::srgba(0.035, 0.045, 0.055, 0.38)),
         BorderColor::all(Color::srgba(0.8, 0.85, 0.9, 0.55)),
     )).with_children(|button| {
-        button.spawn((Text::new(label), TextFont { font_size: 14.0, ..default() },
+        button.spawn((Text::new(label), TextFont { font_size: bevy::text::FontSize::Px(14.0), ..default() },
             TextColor(Color::srgba(1.0, 1.0, 1.0, 0.92))));
     });
 }
