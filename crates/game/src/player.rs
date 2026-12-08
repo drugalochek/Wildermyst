@@ -2,6 +2,7 @@
 use std::f32::consts::FRAC_PI_2;
 use bevy::input::{mouse::AccumulatedMouseMotion, touch::Touches};
 use bevy::prelude::*;
+use bevy::ui::prelude::*;
 use bevy::ui::widget::Text;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
