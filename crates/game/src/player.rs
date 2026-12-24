@@ -7,6 +7,10 @@
 //! - **flying**: free flight without collision, handy for building and
 //!   inspecting the world.
 //!
+//! The view is first person by default; `V` switches to a third-person
+//! camera behind the player (pulled in front of walls it would clip into),
+//! where the animated character model is visible (`crate::character`).
+//!
 //! The math lives in pure functions so it stays testable without a window.
 
 use std::f32::consts::FRAC_PI_2;
@@ -15,7 +19,7 @@ use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use voxel_engine::terrain::{MAX_SURFACE_Y, TREE_MAX_HEIGHT, WORLD_BOTTOM_Y};
-use world_core::{Aabb, BlockPos, CellBox, move_aabb};
+use world_core::{Aabb, BlockPos, CellBox, move_aabb, raycast};
 
 use crate::blocks::Blocks;
 use crate::touch::TouchControls;
@@ -126,6 +130,48 @@ impl Default for MovementMode {
     }
 }
 
+/// Camera view; `V` toggles it on desktop.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ViewMode {
+    #[default]
+    FirstPerson,
+    ThirdPerson,
+}
+
+/// Marks the rendering camera. The player entity itself (with
+/// [`FirstPersonController`]) is the eye: its transform is the eye position
+/// and view rotation used by movement, block targeting and saves; the camera
+/// follows it ([`camera_transform`]).
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct PlayerCamera;
+
+/// Preferred distance of the third-person camera behind the eye, blocks.
+pub const THIRD_PERSON_DISTANCE: f32 = 4.0;
+/// Gap kept between the third-person camera and a wall behind the player.
+const CAMERA_WALL_MARGIN: f32 = 0.25;
+/// Speed multiplier while crouching (Left Shift in walking mode).
+pub const CROUCH_MULTIPLIER: f32 = 0.45;
+
+/// Where the rendering camera goes for an eye transform. In third person the
+/// camera backs away along the view direction until `shape_at` reports a
+/// block in the way.
+pub fn camera_transform(
+    eye: &Transform,
+    view: ViewMode,
+    shape_at: impl FnMut(BlockPos) -> Option<CellBox>,
+) -> Transform {
+    match view {
+        ViewMode::FirstPerson => *eye,
+        ViewMode::ThirdPerson => {
+            let back = eye.rotation * Vec3::Z;
+            let distance =
+                raycast(eye.translation.to_array(), back.to_array(), THIRD_PERSON_DISTANCE, shape_at)
+                    .map_or(THIRD_PERSON_DISTANCE, |hit| (hit.distance - CAMERA_WALL_MARGIN).max(0.0));
+            Transform::from_translation(eye.translation + back * distance).with_rotation(eye.rotation)
+        }
+    }
+}
+
 /// Physical state of the walking player.
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct PlayerBody {
@@ -136,6 +182,8 @@ pub struct PlayerBody {
     /// Pushed against a wall horizontally (set by the last walking step);
     /// lets a swimmer climb out onto the shore.
     pub touching_wall: bool,
+    /// Crouching (walking mode, Left Shift held): slower, crouch animation.
+    pub crouching: bool,
 }
 
 /// Collision box of a player whose eyes are at `eye`.
@@ -201,6 +249,7 @@ impl Plugin for PlayerPlugin {
         app.init_resource::<ControlSettings>()
             .init_resource::<MovementMode>()
             .init_resource::<SpawnPoint>()
+            .init_resource::<ViewMode>()
             .add_systems(Startup, (choose_spawn_column, spawn_player_camera).chain())
             .add_systems(
                 Update,
@@ -208,11 +257,16 @@ impl Plugin for PlayerPlugin {
                     place_player_at_spawn,
                     toggle_cursor_grab,
                     toggle_movement_mode,
+                    toggle_view_mode,
                     mouse_look,
                     fly_movement,
                     walk_movement,
                 )
                     .chain(),
+            )
+            .add_systems(
+                PostUpdate,
+                follow_player_camera.before(bevy::transform::TransformSystems::Propagate),
             );
     }
 }
@@ -234,17 +288,18 @@ fn spawn_player_camera(mut commands: Commands, settings: Res<ControlSettings>, s
     // `place_player_at_spawn` once the terrain below exists.
     let controller =
         FirstPersonController { yaw: spawn.yaw, pitch: spawn.pitch.clamp(-MAX_PITCH, MAX_PITCH) };
+    let eye = Transform::from_translation(spawn.eye).with_rotation(controller.rotation());
+    commands.spawn((Name::new("Player"), eye, controller, PlayerBody::default()));
     commands.spawn((
         Name::new("Player Camera"),
+        PlayerCamera,
         Camera3d::default(),
         Projection::Perspective(PerspectiveProjection {
             fov: settings.fov_degrees.to_radians(),
             near: 0.05,
             ..default()
         }),
-        Transform::from_translation(spawn.eye).with_rotation(controller.rotation()),
-        controller,
-        PlayerBody::default(),
+        eye,
         crate::environment::distance_fog(VIEW_RADIUS),
         // MSAA makes some Android GPUs/drivers fail (bevyengine/bevy#8229).
         #[cfg(target_os = "android")]
@@ -335,6 +390,29 @@ fn toggle_movement_mode(
 
 pub(crate) fn cursor_captured(cursor: &Query<&CursorOptions, With<PrimaryWindow>>) -> bool {
     cursor.single().is_ok_and(|c| c.grab_mode != CursorGrabMode::None)
+}
+
+fn toggle_view_mode(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<ViewMode>) {
+    if keys.just_pressed(KeyCode::KeyV) {
+        *view = match *view {
+            ViewMode::FirstPerson => ViewMode::ThirdPerson,
+            ViewMode::ThirdPerson => ViewMode::FirstPerson,
+        };
+    }
+}
+
+/// Moves the rendering camera to the eye (first person) or behind it.
+fn follow_player_camera(
+    view: Res<ViewMode>,
+    world: Res<VoxelWorld>,
+    blocks: Res<Blocks>,
+    player: Query<&Transform, (With<FirstPersonController>, Without<PlayerCamera>)>,
+    mut camera: Query<&mut Transform, With<PlayerCamera>>,
+) {
+    let (Ok(eye), Ok(mut camera)) = (player.single(), camera.single_mut()) else {
+        return;
+    };
+    *camera = camera_transform(eye, *view, |p| world.chunks().collision_box_at(&blocks.0, p));
 }
 
 fn mouse_look(
@@ -438,7 +516,14 @@ fn walk_movement(
     let dt = time.delta_secs().min(0.05);
     let keys_intent = movement_intent(&keys);
     let intent = Vec3::new(keys_intent.x + touch.move_intent.x, 0.0, keys_intent.z + touch.move_intent.z);
-    let sprint = if keys.pressed(KeyCode::ControlLeft) { WALK_SPRINT_MULTIPLIER } else { 1.0 };
+    let crouch = keys.pressed(KeyCode::ShiftLeft);
+    let speed = if crouch {
+        CROUCH_MULTIPLIER
+    } else if keys.pressed(KeyCode::ControlLeft) {
+        WALK_SPRINT_MULTIPLIER
+    } else {
+        1.0
+    };
     let jump = keys.pressed(KeyCode::Space);
     for (controller, mut transform, mut body) in &mut player {
         // Wait for the terrain under the player instead of falling through it.
@@ -451,7 +536,7 @@ fn walk_movement(
             .block_at(crate::world::block_containing(probe))
             .is_some_and(|id| blocks.0.get_or_air(id).fluid);
         let input = WalkInput {
-            horizontal_velocity: world_direction(intent, controller.yaw) * settings.walk_speed * sprint,
+            horizontal_velocity: world_direction(intent, controller.yaw) * settings.walk_speed * speed,
             jump,
             in_water,
         };
@@ -459,7 +544,7 @@ fn walk_movement(
             world.chunks().collision_box_at(&blocks.0, position)
         });
         transform.translation = eye;
-        *body = next;
+        *body = PlayerBody { crouching: crouch && next.on_ground, ..next };
         if transform.translation.y < RESPAWN_BELOW_Y {
             transform.translation = spawn.eye;
             *body = PlayerBody::default();
@@ -470,6 +555,18 @@ fn walk_movement(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn third_person_camera_stays_in_front_of_walls() {
+        let eye = Transform::from_xyz(0.5, 10.5, 0.5); // looking along -Z
+        let open = camera_transform(&eye, ViewMode::ThirdPerson, |_| None);
+        assert!((open.translation - Vec3::new(0.5, 10.5, 0.5 + THIRD_PERSON_DISTANCE)).length() < 1e-4);
+        // A wall two blocks behind the player (cells z = 2).
+        let wall = |p: BlockPos| (p.z == 2).then_some(CellBox::UNIT);
+        let blocked = camera_transform(&eye, ViewMode::ThirdPerson, wall);
+        assert!(blocked.translation.z < 2.0 && blocked.translation.z > 1.0, "{}", blocked.translation);
+        assert_eq!(camera_transform(&eye, ViewMode::FirstPerson, wall), eye);
+    }
 
     #[test]
     fn default_view_looks_down_negative_z() {

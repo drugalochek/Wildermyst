@@ -56,6 +56,12 @@
 - [ ] Mobile graphics/memory profiles.
 - [x] World saves: versioned binary format with a block-key palette,
   autosave, save on exit / Android suspend, safe atomic writes.
+- [x] Humanoid player model from Blockbench with skeletal animations
+  (idle, walk, run, crouch, jump, tool swing) and third-person view.
+- [x] Appearance data: races (proportions), skin tone, eye colour.
+- [ ] Character creation screen; appearance in saves; race-specific meshes.
+- [ ] Remaining clips in gameplay: melee attack, hit reaction, death.
+- [ ] View toggle and crouch on touch screens.
 - [ ] Crosshair / HUD, hotbar display.
 - [ ] Inventory, crafting, survival systems; inventory in saves.
 - [ ] Performance profiling and release builds for Windows and Android.
