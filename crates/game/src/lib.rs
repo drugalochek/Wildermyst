@@ -1,6 +1,7 @@
 //! Bevy application layer for Wildermyst.
 
 pub mod blocks;
+pub mod character;
 pub mod environment;
 pub mod interaction;
 pub mod player;
@@ -25,6 +26,7 @@ impl Plugin for WildermystPlugin {
             touch::TouchControlsPlugin,
             environment::EnvironmentPlugin,
             save::SavePlugin,
+            character::CharacterPlugin,
         ));
     }
 }

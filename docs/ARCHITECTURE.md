@@ -9,6 +9,11 @@
   neighbour-aware block meshing with ambient occlusion, mesh buffers, atlas UVs,
   procedural prototype textures, the seed-based terrain generator, the save
   file format (`save`) and the renderer-independent day/night model (`sky`).
+- `crates/character`: engine-independent humanoid characters: Blockbench
+  `.bbmodel` loader (bones, meshes, embedded texture, animations), keyframe
+  sampling with cross-fading `Animator`, appearance data (race, skin, eyes).
+  Rigid skinning: every vertex belongs to one bone, the game renders one
+  mesh per bone and animates bone transforms only.
 - `crates/game`: Bevy application, input/presentation plugins and the adapter that
   uploads engine-independent mesh and image data to Bevy assets.
 

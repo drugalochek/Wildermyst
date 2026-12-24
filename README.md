@@ -7,6 +7,7 @@ engine-independent world model, voxel meshing/texture pipeline, and Bevy game.
 
 - `crates/world_core`: block definitions, registry, faces, coordinates and deterministic hashing.
 - `crates/voxel_engine`: mesh buffers, shape-aware face culling, atlas UVs and procedural pixel textures.
+- `crates/character`: Blockbench character models, animations and appearance.
 - `crates/game`: Bevy rendering bridge, per-chunk world rendering, block
   interaction, first-person and touch controls, test scene.
 
@@ -49,6 +50,9 @@ Desktop:
 - Left click: break the outlined block; right click: place a block.
 - 1–9, 0: choose the block to place (granite, loam, grassy loam, granite
   slab, oak log, oak leaves, sand, sandstone, glow crystal, poppy).
+- V: switch between first-person and third-person view (shows the animated
+  character: idle, walk, run, crouch, jump, tool swing).
+- Left Shift while walking: crouch (slower).
 - F5: save now (the game also saves every minute and on exit).
 - T (hold): speed time up 60× to see sunsets and nights.
 
@@ -63,6 +67,21 @@ Phones and tablets (Android):
 The Android build runs full screen with MSAA and shadow maps disabled, which
 avoids known crashes on some mobile GPUs. Falling below the world respawns
 the player.
+
+## Characters
+
+The player body is a humanoid Blockbench model, `assets/models/player.bbmodel`
+(12 boxes, a 13-bone skeleton and 10 animations). It is loaded by the
+`character` crate (mesh and cube elements, embedded PNG texture, rotation
+keyframes with linear / smooth / step interpolation) and embedded into the
+game, so desktop and Android use the same file. To change the body or the
+animations, edit the file in Blockbench ("Generic model" format) and keep the
+bone and animation names (`Head`, `Arm_R_Forearm`, `Idle`, `Walk`, ...).
+
+Appearance groundwork: races (human, elf, dwarf) change body proportions,
+the skin tone tints the head and forearms, the eye colour replaces the
+near-black eye pixels of the texture. A character creation screen is not
+there yet; the default is a human with medium skin and brown eyes.
 
 ## World
 

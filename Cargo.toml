@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/world_core", "crates/voxel_engine", "crates/game"]
+members = ["crates/world_core", "crates/voxel_engine", "crates/character", "crates/game"]
 default-members = ["crates/game"]
 
 [workspace.package]
@@ -13,6 +13,7 @@ publish = false
 [workspace.dependencies]
 world_core = { path = "crates/world_core" }
 voxel_engine = { path = "crates/voxel_engine" }
+character = { path = "crates/character" }
 bevy = { version = "0.20.1", default-features = false, features = [
     "std",
     "multi_threaded",
@@ -27,6 +28,7 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "bevy_pbr",
     "bevy_mesh",
     "bevy_image",
+    "png",
     "bevy_camera",
     "bevy_light",
     "bevy_color",

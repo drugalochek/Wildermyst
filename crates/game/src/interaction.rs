@@ -30,6 +30,11 @@ pub struct BlockActions {
     pub place_block: bool,
 }
 
+/// Counts block actions actually performed (break or place); the
+/// character animation plays a tool swing whenever it changes.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlayerSwings(pub u32);
+
 /// Block placed by the place action; keys 1–9 and 0 select it on desktop.
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct SelectedBlock(pub BlockId);
@@ -44,6 +49,7 @@ impl Plugin for InteractionPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<BlockTarget>()
             .init_resource::<BlockActions>()
+            .init_resource::<PlayerSwings>()
             .add_systems(Startup, (select_default_block, spawn_target_outline))
             .add_systems(
                 Update,
@@ -141,6 +147,7 @@ pub(crate) fn apply_block_actions(
     blocks: Res<Blocks>,
     selected: Option<Res<SelectedBlock>>,
     camera: Query<&Transform, With<FirstPersonController>>,
+    mut swings: ResMut<PlayerSwings>,
 ) {
     let requested = std::mem::take(&mut *actions);
     let Some(hit) = target.0 else {
@@ -148,6 +155,9 @@ pub(crate) fn apply_block_actions(
     };
     let definition_at =
         |world: &VoxelWorld, p: BlockPos| world.chunks().block_at(p).map(|id| blocks.0.get_or_air(id));
+    if requested.break_block || requested.place_block {
+        swings.0 = swings.0.wrapping_add(1);
+    }
     if requested.break_block {
         world.set_block(hit.block, BlockId::AIR);
         // A plant cannot float: it goes with the block below it.
